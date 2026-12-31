@@ -106,19 +106,23 @@ function move(dt){
     if(!h.on)continue;
     rig.updateMatrixWorld(true);
     const p=h.grip.getWorldPosition(new V()), c=collide(p,R);
-    h.anchor=null;
-    if(c.distanceTo(p)>.0005){
-      h.anchor=c;
-      const push=c.clone().sub(p); total.add(push); count++;
-      const n=push.normalize(), into=vel.dot(n);
-      if(into<0)vel.addScaledVector(n,-into);
+    if(h.anchor){
+      const off=p.clone().sub(h.anchor);
+      if(off.dot(h.n)>.008||off.length()>.8)h.anchor=null;
+    }
+    if(!h.anchor&&c.distanceTo(p)>.0005){h.n.copy(c).sub(p).normalize();h.anchor=c.clone()}
+    if(h.anchor){
+      if(Math.abs(h.n.y)<.5)h.anchor.y-=.3*dt; // walls let you slip down slowly
+      const push=h.anchor.clone().sub(p), out=push.dot(h.n);
+      if(out<0)push.addScaledVector(h.n,-out); // never pull back toward the surface
+      total.add(push); count++;
     }
   }
   if(count){
     total.divideScalar(count);
     rig.position.add(total);
     history.push(total.clone().divideScalar(dt)); if(history.length>6)history.shift();
-    vel.multiplyScalar(.995); holding=true;
+    vel.set(0,0,0); holding=true;
   }else if(holding){
     holding=false;
     const launch=new V(); history.forEach(v=>launch.add(v));
