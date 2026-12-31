@@ -80,7 +80,8 @@ const MAPS=[
   const n=Math.min(5+level,Math.floor(18/step));
   for(let i=0;i<n;i++){const x=Math.sin(i*1.9)*Math.min(2.5,.4+level*.3),h=.5+(i%3)*Math.min(.45,level*.09);a.push([size,h,size,x,3.6+i*step,i%2?0x2f6bff:0xff9f1c])}
   a.push([3,.6,2,0,4+n*step,0xffd700]);return a}},
- {name:'Sandbox',floor:0xf4f4f4,list:()=>MAPS[0].list()}];
+ {name:'Sandbox',floor:0xf4f4f4,list:()=>MAPS[0].list()},
+ {name:'Poop War',floor:0x7cae5a,list:()=>{const a=[];[[-8,3],[0,6],[8,3],[-4,11],[4,11],[-9,17],[0,16],[9,17]].forEach(([x,z],i)=>a.push([2.4,i%3?1.1:1.9,.6,x,z,0xa0764a]));return a}}];
 // front wall around the mirror opening
 box(13,10,.2,-8.5,5,MZ-.1,0xf8f8f8,scene);
 box(13,10,.2,8.5,5,MZ-.1,0xf8f8f8,scene);
@@ -328,12 +329,12 @@ function drawMenu(){
   const g=menu.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,448,768);
   g.fillStyle='#fff'; g.font='bold 48px sans-serif'; g.textAlign='center'; g.fillText('Map',224,80);
   g.font='bold 38px sans-serif';
-  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,110+i*128,400,114);g.fillStyle='#fff';g.fillText(m.name,224,180+i*128)});
+  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,110+i*106,400,96);g.fillStyle='#fff';g.fillText(m.name,224,171+i*106)});
   menuTex.needsUpdate=true;
 }
 function pickMap(i){
   if(chase){flash('lock');return}
-  setMap(i); onMap(); rig.position.set(0,0,0); vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null); drawMenu();
+  setMap(i); onMap(); score=0; over=0; if(i===5)respawn(); rig.position.set(0,0,0); vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null); drawMenu();
 }
 const ray=new THREE.Raycaster();
 function press(){
@@ -345,7 +346,7 @@ function press(){
   picker.updateMatrixWorld(true);
   const hit=ray.intersectObjects([pc,pal,picker])[0]; if(!hit)return;
   if(hit.object===picker){
-    const i=Math.floor(((1-hit.uv.y)*768-110)/128);
+    const i=Math.floor(((1-hit.uv.y)*768-110)/106);
     if(i>=0&&i<MAPS.length)pickMap(i);
     return;
   }
@@ -426,8 +427,10 @@ function wire(c){
   c.on('data',d=>{
     if(!d||!d.id||!Array.isArray(d.p))return;
     conns.forEach(o=>{if(o!==c&&o.open&&o.peer!==d.id)o.send(d)});
+    if(d.th){if(map===5&&d.m===5&&Array.isArray(d.th)){const m=poop();m.position.fromArray(d.th);flying.push({m,v:new V().fromArray(d.th,3),age:0,from:d.id})}return}
+    if(d.ko){if(d.ko===peer.id&&map===5)score++;return}
     if(d.s){if(map===4&&others[d.id]&&others[d.id].real.g.visible)splat(new V().fromArray(d.s),new V().fromArray(d.s,3),d.s[6]|0);return}
-    show(d); others[d.id].seen=performance.now();
+    show(d); Object.assign(others[d.id],{seen:performance.now(),name:String(d.n).slice(0,12),score:d.sc|0});
     // one side of each pair places the voice call, once both have voice on
     if(d.v&&mic&&!calls[d.id]&&peer.id<d.id)hear(peer.call(d.id,mic));
   });
@@ -462,7 +465,7 @@ setInterval(()=>{
   if(myTag.sp)myTag.sp.position.copy(rHead.position).y+=.35;
   for(const id in others)if(performance.now()-others[id].seen>5000)drop(id);
   if(!peer||!conns.length)return;
-  const d={id:peer.id,v:!!mic,n:fields.name,c:color,m:map,k:save.wear,car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
+  const d={id:peer.id,sc:score,v:!!mic,n:fields.name,c:color,m:map,k:save.wear,car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
   conns.forEach(c=>{if(c.open)c.send(d)});
 },50);
 draw(); drawBoard(); drawMenu();
@@ -596,16 +599,17 @@ function grab(i){
     const gun=guns.find(x=>!gunIn.includes(x)&&p.distanceTo(x.home)<.45);
     if(gun){gunIn[i]=gun;renderer.xr.getController(i).add(gun.g);gun.g.position.set(0,0,0);return}
   }
-  if(map===4&&!held[i]&&hands[i].mesh.position.distanceTo(shoulder())<.3)held[i]={m:poop(),last:new V(),v:new V(),mark:null};
+  if(map>=4&&!held[i]&&hands[i].mesh.position.distanceTo(shoulder())<.3)held[i]={m:poop(),last:new V(),v:new V(),mark:null};
 }
 function release(i){
   dropGun(i);
   const h=held[i]; if(!h)return; held[i]=null;
-  flying.push({m:h.m,v:h.v.clone().multiplyScalar(1.3),age:0});
+  const f={m:h.m,v:h.v.clone().multiplyScalar(1.3),age:0}; flying.push(f);
+  if(map===5)send({th:[...f.m.position.toArray(),...f.v.toArray()]});
 }
 [0,1].forEach(i=>{const c=renderer.xr.getController(i);c.addEventListener('squeezestart',()=>grab(i));c.addEventListener('squeezeend',()=>release(i))});
 function sandbox(dt){
-  stash.visible=stand.visible=map===4; stash.position.copy(shoulder());
+  stash.visible=map>=4; stand.visible=map===4; stash.position.copy(shoulder());
   held.forEach((h,i)=>{
     if(!h)return;
     const p=hands[i].mesh.position;
@@ -616,6 +620,15 @@ function sandbox(dt){
   for(let i=flying.length-1;i>=0;i--){
     const f=flying[i]; f.v.y-=9.8*dt; f.m.position.addScaledVector(f.v,dt); f.age+=dt;
     const t=touch(f.m.position,.07);
+    if(map===5){
+      const near=(a,b)=>f.m.position.distanceTo(a)<.3||f.m.position.distanceTo(b)<.35;
+      if(f.from){
+        if(safe<=0&&near(rHead.position,torso.position)){send({ko:f.from});scene.remove(f.m);flying.splice(i,1);splatted();continue}
+        if(t||f.age>4){if(t)splat(t.at,t.n);scene.remove(f.m);flying.splice(i,1)}
+        continue;
+      }
+      if(Object.values(others).some(o=>o.real.g.visible&&near(o.real.head.position,o.real.t.position))){scene.remove(f.m);flying.splice(i,1);continue}
+    }
     if(t||f.age>4){if(t&&f.k)smear(t.at,t.n,f.k);else if(t)for(let k=0;k<4;k++)smear(t.at.clone().add(new V(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.18).projectOnPlane(t.n)),t.n);scene.remove(f.m);flying.splice(i,1)}
   }
 }
@@ -625,6 +638,31 @@ function clearPoop(){
   flying.forEach(f=>scene.remove(f.m));flying.length=0;
   held.forEach((h,i)=>{if(h){scene.remove(h.m);held[i]=null}});
 }
+
+// poop war: knock people out to score, first to 10 wins
+let score=0, safe=0, over=0, hud=null, hudText='';
+function send(o){if(peer)conns.forEach(c=>{if(c.open)c.send(Object.assign({id:peer.id,p:[],m:map},o))})}
+function respawn(){
+  const head=camera.getWorldPosition(new V());
+  rig.position.x+=(Math.random()*24-12)-head.x; rig.position.z+=(1+Math.random()*21)-head.z; rig.position.y=0;
+  vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null);
+}
+function splatted(){safe=3;respawn()}
+function war(dt){
+  safe-=dt; over-=dt;
+  let text='';
+  if(map===5){
+    const all=[[fields.name||'You',score],...Object.values(others).filter(o=>o.real.g.visible).map(o=>[o.name,o.score||0])];
+    const top=all.sort((a,b)=>b[1]-a[1])[0];
+    if(top[1]>=10&&over<=0){over=6;winner=top[0]}
+    if(over>0&&over<1){score=0}
+    text=over>1?winner+' wins!':safe>1?'SPLAT! You got hit':'You '+score+'  |  Top: '+top[0]+' '+top[1];
+  }
+  if(text===hudText)return;
+  if(hud)camera.remove(hud); hud=null; hudText=text;
+  if(text){hud=tag(text);hud.position.set(0,.3,-.8);hud.scale.set(.56,.105,1);hud.material.depthTest=false;camera.add(hud)}
+}
+let winner='';
 
 // wheelies and the police chase
 let chase=null, wheelie=false, bWas=false, notes=[], ang=0, angV=0, wTime=0, lean=0;
@@ -660,7 +698,7 @@ function police(dt){
   let b=!!keys.KeyB;
   hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(g&&h.src.handedness==='right'&&g.buttons[5]&&g.buttons[5].pressed)b=true});
   const onBike=!!(driving&&driving.bike);
-  if(b&&!bWas&&onBike){wheelie=true;wTime=0;angV=0;if(map!==4)startChase()}
+  if(b&&!bWas&&onBike){wheelie=true;wTime=0;angV=0;if(map<4)startChase()}
   bWas=b; if(!b||!onBike)wheelie=false;
   if(map===4&&chase)endChase();
   if(wheelie){
@@ -713,11 +751,11 @@ hold('bJump',()=>jumping=true,()=>jumping=false);
 hold('bWheel',()=>keys.KeyB=true,()=>keys.KeyB=false);
 hold('bCar',()=>toggleCar());
 hold('bGrab',()=>{
-  if(map!==4)return flash2('Grab works in Sandbox');
+  if(map<4)return flash2('Grab works in Sandbox and Poop War');
   if(held[1]){held[1].v.copy(look().multiplyScalar(8));return release(1)}
   if(gunIn[1])return dropGun(1);
   const me=camera.getWorldPosition(new V());
-  const gun=guns.find(x=>Math.hypot(x.home.x-me.x,x.home.z-me.z)<1.2);
+  const gun=map===4&&guns.find(x=>Math.hypot(x.home.x-me.x,x.home.z-me.z)<1.2);
   if(gun){gunIn[1]=gun;camera.add(gun.g);gun.g.position.set(.12,-.14,-.4)}
   else held[1]={m:poop(),last:hands[1].mesh.position.clone(),v:new V(),mark:null};
 });
@@ -777,6 +815,7 @@ renderer.setAnimationLoop(()=>{
     setArm(rArms[i],i?1:-1,torso.position,face,h.mesh.position);
   });
   police(dt);
+  war(dt);
   sandbox(dt);
   renderer.render(scene,camera);
 });
