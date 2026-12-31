@@ -535,9 +535,9 @@ const poopMap=()=>map===1||map===4;
 const poopMat=std({color:0x6b3f1d,roughness:.6}), splatGeo=new THREE.CircleGeometry(1,20), splats=[];
 function poop(){const g=new THREE.Group();[[.075,0],[.055,.045],[.032,.085]].forEach(([r,y])=>blob(g,poopMat,r,r*.55,r,0,y,0));scene.add(g);return g}
 const stash=poop(), held=[null,null], flying=[];
-const PAINT=[poopMat,std({color:0xff2d95}),std({color:0x00b7ff})];
+const PAINT=[poopMat,std({color:0xff2d95}),std({color:0x00b7ff}),std({color:0x0b0b0b})];
 function splat(pos,n,k=0){
-  const m=new THREE.Mesh(splatGeo,PAINT[k]||poopMat), r=.07+Math.random()*.06;
+  const m=new THREE.Mesh(splatGeo,PAINT[k]||poopMat), r=k===3?.025:.07+Math.random()*.06;
   m.scale.set(r,r*(.7+Math.random()*.5),1);
   m.position.copy(pos).addScaledVector(n,.006+Math.random()*.004);
   m.quaternion.setFromUnitVectors(new V(0,0,1),n); m.rotateZ(Math.random()*6.3);
@@ -576,12 +576,27 @@ const armory=new THREE.Group(); scene.add(armory);
   const t=tag(name); t.scale.set(.5,.094,1); t.position.set(x,1.4,z); armory.add(t);
 });
 guns.forEach(x=>{x.rack=x.rack||stand;x.turn=x.turn||0});
+const brass=std({color:0xd9a441,metalness:.6,roughness:.3}), shellGeo=new THREE.CylinderGeometry(.012,.012,.07,10).rotateX(Math.PI/2);
+let audio=null;
+function bang(){
+  try{
+    audio=audio||new AudioContext(); audio.resume();
+    const n=audio.sampleRate*.12|0, buf=audio.createBuffer(1,n,audio.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/n,4)*.4;
+    const src=audio.createBufferSource(); src.buffer=buf; src.connect(audio.destination); src.start();
+  }catch(e){}
+}
+function fire(from,dir,gap){
+  const m=new THREE.Mesh(shellGeo,brass); m.position.copy(from).addScaledVector(dir,gap);
+  m.lookAt(m.position.clone().add(dir)); scene.add(m);
+  flying.push({m,v:dir.clone().multiplyScalar(45),age:0,k:3,bullet:true});
+  const flash=new THREE.Mesh(new THREE.SphereGeometry(.045,8,6),new THREE.MeshBasicMaterial({color:0xffd23f}));
+  flash.position.copy(m.position); scene.add(flash); setTimeout(()=>scene.remove(flash),50);
+  bang();
+}
 function shoot(i){
   const c=renderer.xr.getController(i); c.updateMatrixWorld(true);
-  const m=new THREE.Mesh(new THREE.SphereGeometry(.035,12,8),PAINT[gunIn[i].k]); scene.add(m);
-  const dir=new V(0,0,-1).transformDirection(c.matrixWorld);
-  m.position.setFromMatrixPosition(c.matrixWorld).addScaledVector(dir,.3);
-  flying.push({m,v:dir.multiplyScalar(14),age:0,k:gunIn[i].k});
+  fire(new V().setFromMatrixPosition(c.matrixWorld),new V(0,0,-1).transformDirection(c.matrixWorld),.3);
 }
 function dropGun(i){const gun=gunIn[i];if(gun){gunIn[i]=null;gun.rack.add(gun.g);gun.g.position.copy(gun.home);gun.g.rotation.y=gun.turn}}
 function grab(i){
@@ -608,8 +623,10 @@ function sandbox(dt){
     if(t&&(!h.mark||h.mark.distanceTo(t.at)>.06)){smear(t.at,t.n);h.mark=t.at}
   });
   for(let i=flying.length-1;i>=0;i--){
-    const f=flying[i]; f.v.y-=9.8*dt; f.m.position.addScaledVector(f.v,dt); f.age+=dt;
-    const t=touch(f.m.position,.07);
+    const f=flying[i]; if(!f.bullet)f.v.y-=9.8*dt; f.age+=dt;
+    // small steps so fast bullets don't skip through walls
+    const steps=f.bullet?Math.ceil(f.v.length()*dt/.05):1; let t=null;
+    for(let j=0;j<steps&&!t;j++){f.m.position.addScaledVector(f.v,dt/steps);t=touch(f.m.position,f.bullet?.03:.07)}
     if(t||f.age>4){if(t&&f.k)smear(t.at,t.n,f.k);else if(t)for(let k=0;k<4;k++)smear(t.at.clone().add(new V(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.18).projectOnPlane(t.n)),t.n);scene.remove(f.m);flying.splice(i,1)}
   }
 }
@@ -717,9 +734,7 @@ hold('bGrab',()=>{
 });
 hold('bUse',()=>{
   if(!gunIn[1])return flash2('Grab a gun first');
-  const dir=look(), m=new THREE.Mesh(new THREE.SphereGeometry(.035,12,8),PAINT[gunIn[1].k]); scene.add(m);
-  m.position.copy(camera.getWorldPosition(new V())).addScaledVector(dir,.4);
-  flying.push({m,v:dir.multiplyScalar(14),age:0,k:gunIn[1].k});
+  fire(camera.getWorldPosition(new V()),look(),.4);
 });
 function flash2(t){const b=el('msg');b.textContent=t;el('ui').hidden=false;clearTimeout(flash2.t);flash2.t=setTimeout(()=>el('ui').hidden=true,2000)}
 function phoneMove(dt){
