@@ -135,16 +135,16 @@ function move(dt){
     if(h.on)h.last=h.grip.position.clone();
   }
   const pump=Math.min(hands[0].speed,hands[1].speed);
-  if(!count&&rig.position.y<.05&&pump>.5){
+  if(!count&&camera.getWorldPosition(new V()).y<.6&&pump>.5){
     const d=camera.getWorldDirection(new V()); d.y=0; d.normalize();
     const v=Math.min(pump*2,4.5);
     vel.x=d.x*v; vel.z=d.z*v;
   }
-  if(rig.position.y<0){rig.position.y=0;vel.y=Math.max(0,vel.y);vel.x*=.9;vel.z*=.9}
   rig.updateMatrixWorld(true);
   const head=camera.getWorldPosition(new V()), fix=collide(head,.2).sub(head);
   if(fix.lengthSq()>0){
     rig.position.add(fix);
+    if(fix.y>0){vel.x*=.9;vel.z*=.9}
     ['x','y','z'].forEach(k=>{if(fix[k]*vel[k]<0)vel[k]=0});
   }
 }
@@ -188,7 +188,7 @@ renderer.setAnimationLoop(()=>{
   const head=camera.getWorldPosition(new V()), q=camera.getWorldQuaternion(new THREE.Quaternion());
   const face=new THREE.Euler().setFromQuaternion(q,'YXZ').y;
   rHead.position.copy(head); rHead.quaternion.copy(q);
-  torso.position.set(head.x+Math.sin(face)*.08,head.y-.45,head.z+Math.cos(face)*.08);
+  torso.position.set(head.x+Math.sin(face)*.08,Math.max(.12,head.y-.45),head.z+Math.cos(face)*.08);
   rTorso.position.copy(torso.position);
   hands.forEach((h,i)=>{
     if(vr&&h.on)h.mesh.position.copy(h.anchor||h.grip.getWorldPosition(new V()));
