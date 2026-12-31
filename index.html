@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Mirror Room VR</title>
-<meta name="claude:search" content="A VR movement game in a white room with a big mirror. You move by pushing off the floor, walls and blocks with your hands, like a gorilla tag game. Also playable on a flat screen with keyboard and drag to look.">
+<meta name="claude:search" content="A VR movement game in a white room with a big mirror. You move by pushing off the floor, walls and blocks with your hands, like a gorilla tag game. Phones get a joystick and touch buttons and can join the same room as headset players.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#eef0f2;color:#17191c;font-family:system-ui,sans-serif}
@@ -11,13 +11,22 @@ canvas{display:block;touch-action:none}
 #ui{position:fixed;left:0;right:0;bottom:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));text-align:center}
 button{font:600 18px system-ui,sans-serif;padding:14px 28px;border:2px solid #17191c;border-radius:6px;background:#17191c;color:#fff}
 button:disabled{opacity:.6}
+#pad{position:fixed;inset:0;pointer-events:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#pad[hidden]{display:none}
+#pad>*{pointer-events:auto;touch-action:none;position:absolute}
+#stick{left:calc(20px + env(safe-area-inset-left,0px));bottom:calc(24px + env(safe-area-inset-bottom,0px));width:120px;height:120px;border-radius:50%;background:#17191c33;border:2px solid #17191c}
+#nub{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#17191c}
+#btns{right:calc(14px + env(safe-area-inset-right,0px));bottom:calc(20px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:76px 76px;gap:10px}
+#btns button{height:60px;padding:0;font-size:15px}
 p{margin:8px auto 0;max-width:34em;font-size:14px}
 </style>
 </head>
 <body>
 <div id="ui"><button id="vr" disabled>Checking for VR…</button><p id="msg">On a flat screen: drag to look, WASD to walk.</p></div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<div id="pad" hidden><div id="stick"><div id="nub"></div></div><div id="btns"><button id="bGrab">Grab</button><button id="bUse">Shoot</button><button id="bCar">Ride</button><button id="bWheel">Wheelie</button><span></span><button id="bJump">Jump</button></div></div>
+<button id="mic" style="position:fixed;z-index:2;top:calc(10px + env(safe-area-inset-top,0px));right:10px;padding:10px 14px;font-size:15px">Voice: off</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const V=THREE.Vector3, MZ=-5;
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -251,12 +260,12 @@ const keys={}; let yaw=0,pitch=0,drag=null;
 addEventListener('keydown',e=>keys[e.code]=true);
 addEventListener('keyup',e=>keys[e.code]=false);
 const cv=renderer.domElement;
-cv.onpointerdown=e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
-cv.onpointerup=cv.onpointercancel=()=>drag=null;
+cv.onpointerdown=e=>{if(drag)return;drag=[e.clientX,e.clientY,e.pointerId];cv.setPointerCapture(e.pointerId)};
+cv.onpointerup=cv.onpointercancel=e=>{if(drag&&drag[2]===e.pointerId)drag=null};
 cv.onpointermove=e=>{
-  if(!drag||renderer.xr.isPresenting)return;
+  if(!drag||drag[2]!==e.pointerId||renderer.xr.isPresenting)return;
   yaw+=(e.clientX-drag[0])*.005; pitch=Math.max(-1.3,Math.min(1.3,pitch+(e.clientY-drag[1])*.005));
-  drag=[e.clientX,e.clientY];
+  drag=[e.clientX,e.clientY,e.pointerId];
 };
 
 // name tags
@@ -373,28 +382,43 @@ function setMyTag(){
 }
 
 // multiplayer: the first person with a code hosts and passes messages on
-let peer=null, conns=[], others={}, tries=0;
+let peer=null, conns=[], others={}, mic=null, muted=false;
+const calls={};
 function say(t){status=t;draw()}
-function drop(id){const o=others[id];if(o){scene.remove(o.real.g);mirror.remove(o.ref.g);delete others[id]}}
+function hang(id){const c=calls[id];if(c){delete calls[id];c.audio.srcObject=null;c.call.close()}}
+function drop(id){const o=others[id];if(o){scene.remove(o.real.g);mirror.remove(o.ref.g);delete others[id]}hang(id)}
+function hear(call){
+  const id=call.peer, audio=new Audio(); audio.autoplay=true; hang(id); calls[id]={call,audio};
+  call.on('stream',st=>{audio.srcObject=st;audio.play().catch(()=>{})});
+  const gone=()=>{if(calls[id]&&calls[id].call===call)hang(id)};
+  call.on('close',gone); call.on('error',gone);
+}
+function listen(p){p.on('call',call=>{call.answer(mic||undefined);hear(call)})}
+const micBtn=document.getElementById('mic');
+micBtn.onclick=async()=>{
+  if(mic){muted=!muted;mic.getAudioTracks().forEach(t=>t.enabled=!muted);micBtn.textContent=muted?'Voice: muted':'Voice: on';return}
+  try{mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});micBtn.textContent='Voice: on'}
+  catch(e){micBtn.textContent='Mic blocked'}
+};
 function leave(){const old=peer;peer=null;conns=[];Object.keys(others).forEach(drop);if(old)old.destroy()}
 function join(){
   if(!fields.name||!fields.code)return say('Type a name and a code first');
   if(typeof Peer==='undefined')return say('Online play could not load');
   leave(); say('Connecting...');
-  const room='mirrorroom-d954-'+fields.code, me=peer=new Peer(room);
+  const room='mirrorroom-d954-'+fields.code, me=peer=new Peer(room); listen(me);
   me.on('open',()=>{if(peer===me)say('In room '+fields.code)});
   me.on('connection',c=>{if(conns.length<7)wire(c);else c.on('open',()=>c.close())});
   me.on('error',e=>{
-    if(peer!==me)return;
+    if(peer!==me||e.type==='peer-unavailable')return;
     if(e.type!=='unavailable-id')return say('Could not connect. Press Join again');
     me.destroy();
-    const guest=peer=new Peer();
+    const guest=peer=new Peer(); listen(guest);
     guest.on('open',()=>{
       const c=guest.connect(room); wire(c);
       c.on('open',()=>say('Joined room '+fields.code));
       c.on('close',()=>{if(peer===guest){say('Reconnecting...');setTimeout(()=>{if(peer===guest)join()},500+Math.random()*2000)}});
     });
-    guest.on('error',()=>{if(peer===guest)say('Could not connect. Press Join again')});
+    guest.on('error',er=>{if(peer===guest&&er.type!=='peer-unavailable')say('Could not connect. Press Join again')});
   });
 }
 function wire(c){
@@ -403,7 +427,9 @@ function wire(c){
     if(!d||!d.id||!Array.isArray(d.p))return;
     conns.forEach(o=>{if(o!==c&&o.open&&o.peer!==d.id)o.send(d)});
     if(d.s){if(map===4&&others[d.id]&&others[d.id].real.g.visible)splat(new V().fromArray(d.s),new V().fromArray(d.s,3),d.s[6]|0);return}
-    show(d);
+    show(d); others[d.id].seen=performance.now();
+    // one side of each pair places the voice call, once both have voice on
+    if(d.v&&mic&&!calls[d.id]&&peer.id<d.id)hear(peer.call(d.id,mic));
   });
   c.on('close',()=>{conns=conns.filter(o=>o!==c);drop(c.peer)});
 }
@@ -417,7 +443,7 @@ function body(parent,name){
 function show(d){
   let o=others[d.id];
   if(!o){const n=String(d.n).slice(0,12);o=others[d.id]={real:body(scene,n),ref:body(mirror,n)}}
-  o.seen=performance.now();
+  
   dress(o.real.head,d.k|0); dress(o.ref.head,d.k|0);
   if(Array.isArray(d.car)&&cars[d.car[0]]&&cars[d.car[0]].g.visible&&d.m===map&&cars[d.car[0]]!==driving){const g=cars[d.car[0]].g;g.position.set(d.car[1],0,d.car[2]);g.rotation.y=d.car[3]}
   for(const m of [o.real,o.ref]){
@@ -436,7 +462,7 @@ setInterval(()=>{
   if(myTag.sp)myTag.sp.position.copy(rHead.position).y+=.35;
   for(const id in others)if(performance.now()-others[id].seen>5000)drop(id);
   if(!peer||!conns.length)return;
-  const d={id:peer.id,n:fields.name,c:color,m:map,k:save.wear,car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
+  const d={id:peer.id,v:!!mic,n:fields.name,c:color,m:map,k:save.wear,car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
   conns.forEach(c=>{if(c.open)c.send(d)});
 },50);
 draw(); drawBoard(); drawMenu();
@@ -505,7 +531,7 @@ function toggleCar(i){
 [0,1].forEach(i=>renderer.xr.getController(i).addEventListener('squeezestart',()=>toggleCar(i)));
 addEventListener('keydown',e=>{if(e.code==='KeyE')toggleCar()});
 function drive(dt){
-  let gas=(keys.KeyW?1:0)-(keys.KeyS?1:0), turn=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+  let gas=(keys.KeyW?1:0)-(keys.KeyS?1:0)-joy.y, turn=(keys.KeyD?1:0)-(keys.KeyA?1:0)+joy.x;
   hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(g&&h.src.handedness==='left'){turn=g.axes[2]||0;gas=-(g.axes[3]||0)}});
   const c=driving, o=c.g;
   // during a wheelie forward/back balances the bike, so the throttle looks after itself
@@ -669,15 +695,65 @@ function police(dt){
   }
 }
 
+const phone=(/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1))&&!/Quest|Oculus|Pico/i.test(navigator.userAgent);
+const joy={x:0,y:0}; let jumping=false, grounded=false, walked=0;
+const el=id=>document.getElementById(id);
+function hold(id,down,up){const b=el(id);b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);down()};if(up)b.onpointerup=b.onpointercancel=up}
+const stickEl=el('stick');
+function stickMove(e){
+  const r=stickEl.getBoundingClientRect();
+  let x=(e.clientX-r.left-60)/50, y=(e.clientY-r.top-60)/50; const l=Math.max(1,Math.hypot(x,y));
+  joy.x=x/l; joy.y=y/l; el('nub').style.transform=`translate(${joy.x*35}px,${joy.y*35}px)`;
+}
+stickEl.onpointerdown=e=>{stickEl.setPointerCapture(e.pointerId);stickMove(e)};
+stickEl.onpointermove=e=>{if(stickEl.hasPointerCapture(e.pointerId))stickMove(e)};
+stickEl.onpointerup=stickEl.onpointercancel=()=>{joy.x=joy.y=0;el('nub').style.transform=''};
+const look=()=>camera.getWorldDirection(new V());
+hold('bJump',()=>jumping=true,()=>jumping=false);
+hold('bWheel',()=>keys.KeyB=true,()=>keys.KeyB=false);
+hold('bCar',()=>toggleCar());
+hold('bGrab',()=>{
+  if(map!==4)return flash2('Grab works in Sandbox');
+  if(held[1]){held[1].v.copy(look().multiplyScalar(8));return release(1)}
+  if(gunIn[1])return dropGun(1);
+  const me=camera.getWorldPosition(new V());
+  const gun=guns.find(x=>Math.hypot(x.home.x-me.x,x.home.z-me.z)<1.2);
+  if(gun){gunIn[1]=gun;camera.add(gun.g);gun.g.position.set(.12,-.14,-.4)}
+  else held[1]={m:poop(),last:hands[1].mesh.position.clone(),v:new V(),mark:null};
+});
+hold('bUse',()=>{
+  if(!gunIn[1])return flash2('Grab a gun in Sandbox first');
+  const dir=look(), m=new THREE.Mesh(new THREE.SphereGeometry(.035,12,8),PAINT[gunIn[1].k]); scene.add(m);
+  m.position.copy(camera.getWorldPosition(new V())).addScaledVector(dir,.4);
+  flying.push({m,v:dir.multiplyScalar(14),age:0,k:gunIn[1].k});
+});
+function flash2(t){const b=el('msg');b.textContent=t;el('ui').hidden=false;clearTimeout(flash2.t);flash2.t=setTimeout(()=>el('ui').hidden=true,2000)}
+function phoneMove(dt){
+  const f=-joy.y, r=joy.x, p=rig.position;
+  vel.x=(-Math.sin(yaw)*f+Math.cos(yaw)*r)*3.5; vel.z=(-Math.cos(yaw)*f-Math.sin(yaw)*r)*3.5;
+  vel.y=Math.max(-8,vel.y-9.8*dt);
+  if(jumping&&grounded)vel.y=6.5;
+  const want=p.clone().addScaledVector(vel,dt); want.y+=.25;
+  const got=collide(want,.25);
+  const wall=Math.abs(got.x-want.x)+Math.abs(got.z-want.z)>.001;
+  grounded=got.y>want.y+.0001||got.y<=.251;
+  if(grounded&&vel.y<0)vel.y=0;
+  if(jumping&&wall)vel.y=2.5; // hold Jump against a wall to climb
+  p.set(got.x,got.y-.25,got.z);
+  walked+=Math.hypot(f,r)*dt*8;
+  if(map===3&&p.z>3&&p.y<.02){p.set(0,0,0);vel.set(0,0,0)}
+}
+
 const clock=new THREE.Clock();
 renderer.setAnimationLoop(()=>{
   const dt=Math.min(clock.getDelta(),.033)||.016, vr=renderer.xr.isPresenting;
-  if(driving){drive(dt);if(!vr){camera.position.set(0,1.6,0);camera.rotation.set(pitch,0,0,'YXZ');rig.rotation.y=0}}
+  if(driving){drive(dt);if(!vr){camera.position.set(0,1.6,0);camera.rotation.set(pitch,driving.g.rotation.y,0,'YXZ');rig.rotation.y=0}}
   else if(vr){snapTurn();move(dt);
     // falling off the course sends you back to the start
     if(map===3&&rig.position.z+camera.position.z>3&&(camera.getWorldPosition(new V()).y<.35||hands.some(h=>h.anchor&&h.anchor.y<R+.02))){
       rig.position.set(0,0,0);vel.set(0,0,0);history.length=0;hands.forEach(h=>h.anchor=null)}
   }
+  else if(phone){camera.position.set(0,1.6,0);camera.rotation.set(pitch,yaw,0,'YXZ');phoneMove(dt)}
   else{
     camera.position.set(0,1.6,0); camera.rotation.set(pitch,yaw,0,'YXZ');
     const f=(keys.KeyW?1:0)-(keys.KeyS?1:0), s=(keys.KeyD?1:0)-(keys.KeyA?1:0);
@@ -694,7 +770,8 @@ renderer.setAnimationLoop(()=>{
   torso.rotation.y=face; rTorso.position.copy(torso.position); rTorso.rotation.y=face;
   hands.forEach((h,i)=>{
     if(vr&&h.on)h.mesh.position.copy(h.anchor||h.grip.getWorldPosition(new V()));
-    else h.mesh.position.set(i?.3:-.3,-.6,-.15).applyAxisAngle(new V(0,1,0),face).add(head);
+    else h.mesh.position.set(i?.3:-.3,-.6,-.15+(phone?Math.sin(walked+i*Math.PI)*.25:0)).applyAxisAngle(new V(0,1,0),face).add(head);
+    if(phone&&i&&held[1])h.mesh.position.copy(head).addScaledVector(look(),.7);
     h.ref.position.copy(h.mesh.position);
     setArm(myArms[i],i?1:-1,torso.position,face,h.mesh.position);
     setArm(rArms[i],i?1:-1,torso.position,face,h.mesh.position);
@@ -705,8 +782,10 @@ renderer.setAnimationLoop(()=>{
 });
 
 const btn=document.getElementById('vr'), msg=document.getElementById('msg');
+if(phone){el('pad').hidden=false;el('ui').hidden=true;btn.hidden=true}
 function noVR(why){btn.textContent='VR not available here';msg.textContent=why+' On a flat screen: drag to look, WASD to walk.'}
-if(!navigator.xr)noVR('Open this in a headset browser.');
+if(phone){}
+else if(!navigator.xr)noVR('Open this in a headset browser.');
 else navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
   if(!ok)return noVR('No headset found, or this page is blocked from using it.');
   btn.disabled=false; btn.textContent='Enter VR';
