@@ -323,6 +323,7 @@ function drawMenu(){
   menuTex.needsUpdate=true;
 }
 function pickMap(i){
+  if(chase){flash('lock');return}
   setMap(i); onMap(); rig.position.set(0,0,0); vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null); drawMenu();
 }
 const ray=new THREE.Raycaster();
@@ -535,7 +536,7 @@ function splat(pos,n,k=0){
   m.position.copy(pos).addScaledVector(n,.006+Math.random()*.004);
   m.quaternion.setFromUnitVectors(new V(0,0,1),n); m.rotateZ(Math.random()*6.3);
   const twin=m.clone(); scene.add(m); mirror.add(twin); splats.push([m,twin]);
-  if(splats.length>300){const [a,b]=splats.shift();scene.remove(a);mirror.remove(b)}
+  if(splats.length>150){const [a,b]=splats.shift();scene.remove(a);mirror.remove(b)}
 }
 function smear(pos,n,k=0){
   splat(pos,n,k);
@@ -587,7 +588,7 @@ function sandbox(dt){
   for(let i=flying.length-1;i>=0;i--){
     const f=flying[i]; f.v.y-=9.8*dt; f.m.position.addScaledVector(f.v,dt); f.age+=dt;
     const t=touch(f.m.position,.07);
-    if(t||f.age>4){if(t&&f.k)smear(t.at,t.n,f.k);else if(t)for(let k=0;k<4;k++)smear(t.at.clone().add(new V().randomDirection().multiplyScalar(.09).projectOnPlane(t.n)),t.n);scene.remove(f.m);flying.splice(i,1)}
+    if(t||f.age>4){if(t&&f.k)smear(t.at,t.n,f.k);else if(t)for(let k=0;k<4;k++)smear(t.at.clone().add(new V(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.18).projectOnPlane(t.n)),t.n);scene.remove(f.m);flying.splice(i,1)}
   }
 }
 function clearPoop(){
@@ -595,6 +596,58 @@ function clearPoop(){
   splats.forEach(([a,b])=>{scene.remove(a);mirror.remove(b)});splats.length=0;
   flying.forEach(f=>scene.remove(f.m));flying.length=0;
   held.forEach((h,i)=>{if(h){scene.remove(h.m);held[i]=null}});
+}
+
+// wheelies and the police chase
+let chase=null, wheelie=0, bWas=false, notes=[];
+const HUD={go:tag('Cops! Lose them!'),away:tag('You got away!'),bust:tag('Busted!'),lock:tag('Lose the cops first!')};
+Object.values(HUD).forEach(h=>{h.position.set(0,-.2,-.8);h.scale.set(.56,.105,1);h.material.depthTest=false;h.visible=false;camera.add(h)});
+let hudTime=0;
+function flash(k,t=3){Object.values(HUD).forEach(h=>h.visible=false);HUD[k].visible=true;hudTime=t}
+const cops=[0,1,2].map(()=>{
+  const g=new THREE.Group();
+  const part=(w,h,d,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),std({color:c}));m.position.set(x,y,z);g.add(m);return m};
+  part(1.2,.45,2.3,0x111111,0,.5,0); part(1.22,.3,.8,0xffffff,0,.55,0); part(1,.45,1.1,0xffffff,0,.95,.15);
+  [-.6,.6].forEach(x=>[-.75,.75].forEach(z=>part(.18,.45,.45,0x050505,x,.25,z)));
+  const red=part(.3,.14,.2,0xff0000,-.2,1.25,.15), blue=part(.3,.14,.2,0x0044ff,.2,1.25,.15);
+  g.visible=false; scene.add(g); return {g,red,blue};
+});
+function startChase(){
+  if(chase)return;
+  chase={t:0,far:0}; flash('go');
+  const o=driving.g, back=new V(Math.sin(o.rotation.y),0,Math.cos(o.rotation.y));
+  cops.forEach((c,i)=>{
+    const p=o.position.clone().addScaledVector(back,14+i*4); p.x+=(i-1)*2; p.y=1;
+    const q=collide(p,.8); c.g.position.set(q.x,0,q.z); c.g.visible=true;
+  });
+}
+function endChase(k){chase=null;cops.forEach(c=>c.g.visible=false);if(k)flash(k)}
+const free=(x,z)=>{const p=new V(x,1,z);return collide(p,.7).distanceTo(p)<.01};
+function police(dt){
+  if(hudTime>0&&(hudTime-=dt)<=0)Object.values(HUD).forEach(h=>h.visible=false);
+  let b=!!keys.KeyB;
+  hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(g&&h.src.handedness==='right'&&g.buttons[5]&&g.buttons[5].pressed)b=true});
+  if(b&&!bWas&&driving&&driving.bike){wheelie=1.5;startChase()}
+  bWas=b; wheelie=Math.max(0,wheelie-dt);
+  cars.forEach(c=>{if(!c.bike)return;
+    const a=c===driving&&wheelie>0?.55*Math.min(1,wheelie*3,(1.5-wheelie)*4):0;
+    c.g.rotation.order='YXZ'; c.g.rotation.x=a; c.g.position.y=Math.sin(a)*.65;
+  });
+  if(!chase)return;
+  chase.t+=dt;
+  const me=camera.getWorldPosition(new V()); let near=Infinity;
+  cops.forEach((c,i)=>{
+    const p=c.g.position, dx=me.x-p.x, dz=me.z-p.z, d=Math.hypot(dx,dz)||1; near=Math.min(near,d);
+    const step=(7.5+i*.5)*dt*Math.min(1,chase.t/2), x=p.x+dx/d*step, z=p.z+dz/d*step;
+    if(free(x,p.z))p.x=x; if(free(p.x,z))p.z=z;
+    c.g.rotation.y=Math.atan2(-dx,-dz);
+    const on=Math.floor(chase.t*6)%2===0; c.red.visible=on; c.blue.visible=!on;
+  });
+  chase.far=near>22?chase.far+dt:0;
+  if(chase.far>3||chase.t>45)endChase('away');
+  else if(near<1.4&&chase.t>2){
+    endChase('bust'); driving=null; wheelie=0; rig.position.set(0,0,0); rig.rotation.y=0; vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null);
+  }
 }
 
 const clock=new THREE.Clock();
@@ -627,6 +680,7 @@ renderer.setAnimationLoop(()=>{
     setArm(myArms[i],i?1:-1,torso.position,face,h.mesh.position);
     setArm(rArms[i],i?1:-1,torso.position,face,h.mesh.position);
   });
+  police(dt);
   sandbox(dt);
   renderer.render(scene,camera);
 });
