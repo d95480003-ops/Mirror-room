@@ -508,6 +508,8 @@ function drive(dt){
   let gas=(keys.KeyW?1:0)-(keys.KeyS?1:0), turn=(keys.KeyD?1:0)-(keys.KeyA?1:0);
   hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(g&&h.src.handedness==='left'){turn=g.axes[2]||0;gas=-(g.axes[3]||0)}});
   const c=driving, o=c.g;
+  // during a wheelie forward/back balances the bike, so the throttle looks after itself
+  lean=Math.max(-1,Math.min(1,gas)); if(wheelie)gas=.6;
   c.speed+=(gas*(c.bike?11:8)-c.speed)*Math.min(1,dt*1.5);
   const a=-turn*dt*(c.bike?2.2:1.6)*Math.max(-1,Math.min(1,c.speed/3)); o.rotation.y+=a; rig.rotation.y+=a;
   const next=o.position.clone().add(new V(-Math.sin(o.rotation.y),0,-Math.cos(o.rotation.y)).multiplyScalar(c.speed*dt));
@@ -599,7 +601,11 @@ function clearPoop(){
 }
 
 // wheelies and the police chase
-let chase=null, wheelie=0, bWas=false, notes=[];
+let chase=null, wheelie=false, bWas=false, notes=[], ang=0, angV=0, wTime=0, lean=0;
+const meter=new THREE.Group(); meter.position.set(0,-.3,-.8); meter.visible=false; camera.add(meter);
+const bar=(w,h,c,z)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({color:c,depthTest:false,transparent:true}));m.position.z=z;m.renderOrder=10+z*1000;meter.add(m);return m};
+bar(.5,.04,0x17191c,0); bar(.16,.04,0x2bb24c,.001);
+const needle=bar(.014,.07,0xffffff,.002);
 const HUD={go:tag('Cops! Lose them!'),away:tag('You got away!'),bust:tag('Busted!'),lock:tag('Lose the cops first!')};
 Object.values(HUD).forEach(h=>{h.position.set(0,-.2,-.8);h.scale.set(.56,.105,1);h.material.depthTest=false;h.visible=false;camera.add(h)});
 let hudTime=0;
@@ -627,10 +633,23 @@ function police(dt){
   if(hudTime>0&&(hudTime-=dt)<=0)Object.values(HUD).forEach(h=>h.visible=false);
   let b=!!keys.KeyB;
   hands.forEach(h=>{const g=h.src&&h.src.gamepad;if(g&&h.src.handedness==='right'&&g.buttons[5]&&g.buttons[5].pressed)b=true});
-  if(b&&!bWas&&driving&&driving.bike){wheelie=1.5;startChase()}
-  bWas=b; wheelie=Math.max(0,wheelie-dt);
+  const onBike=!!(driving&&driving.bike);
+  if(b&&!bWas&&onBike){wheelie=true;wTime=0;angV=0;if(map!==4)startChase()}
+  bWas=b; if(!b||!onBike)wheelie=false;
+  if(map===4&&chase)endChase();
+  if(wheelie){
+    wTime+=dt;
+    if(wTime<.4){ang+=(.55-ang)*Math.min(1,dt*10);angV=0}
+    else{
+      // balance point is .55: the further off you are, the faster you tip
+      angV+=((ang-.55)*3-lean*3.5+Math.sin(wTime*2.3)*.7+Math.sin(wTime*5.1)*.4-angV*1.2)*dt; ang+=angV*dt;
+      if(ang>1.1){wheelie=false;driving.speed=0} // looped out
+      else if(ang<.08)wheelie=false; // front wheel landed
+    }
+  }else ang=Math.max(0,ang-dt*2.5);
+  meter.visible=wheelie; needle.position.x=Math.max(-.25,Math.min(.25,(ang-.55)*.45));
   cars.forEach(c=>{if(!c.bike)return;
-    const a=c===driving&&wheelie>0?.55*Math.min(1,wheelie*3,(1.5-wheelie)*4):0;
+    const a=c===driving?ang:0;
     c.g.rotation.order='YXZ'; c.g.rotation.x=a; c.g.position.y=Math.sin(a)*.65;
   });
   if(!chase)return;
@@ -646,7 +665,7 @@ function police(dt){
   chase.far=near>22?chase.far+dt:0;
   if(chase.far>3||chase.t>45)endChase('away');
   else if(near<1.4&&chase.t>2){
-    endChase('bust'); driving=null; wheelie=0; rig.position.set(0,0,0); rig.rotation.y=0; vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null);
+    endChase('bust'); driving=null; wheelie=false; ang=0; meter.visible=false; rig.position.set(0,0,0); rig.rotation.y=0; vel.set(0,0,0); history.length=0; hands.forEach(h=>h.anchor=null);
   }
 }
 
