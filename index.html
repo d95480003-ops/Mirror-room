@@ -27,6 +27,7 @@ p{margin:8px auto 0;max-width:34em;font-size:14px}
 <button id="mic" style="position:fixed;z-index:2;top:calc(10px + env(safe-area-inset-top,0px));right:10px;padding:10px 14px;font-size:15px">Voice: off</button>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
 <script>
 const V=THREE.Vector3, MZ=-5;
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -340,7 +341,7 @@ const ray=new THREE.Raycaster();
 function press(){
   pc.updateMatrixWorld(true);
   pal.updateMatrixWorld(true);
-  const s2=[shop,levelSign].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
+  const s2=[shop,levelSign,dinoSign].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
   const h2=ray.intersectObjects(s2)[0];
   if(h2){h2.object.userData.click(h2.uv);return}
   picker.updateMatrixWorld(true);
@@ -448,6 +449,7 @@ function show(d){
   if(!o){const n=String(d.n).slice(0,12);o=others[d.id]={real:body(scene,n),ref:body(mirror,n)}}
   
   dress(o.real.head,d.k|0); dress(o.ref.head,d.k|0);
+  [o.real,o.ref].forEach(m=>suit(m.head,m.t,!!d.dn));
   if(Array.isArray(d.car)&&cars[d.car[0]]&&cars[d.car[0]].g.visible&&d.m===map&&cars[d.car[0]]!==driving){const g=cars[d.car[0]].g;g.position.set(d.car[1],0,d.car[2]);g.rotation.y=d.car[3]}
   for(const m of [o.real,o.ref]){
     m.g.visible=d.m===map;
@@ -465,7 +467,7 @@ setInterval(()=>{
   if(myTag.sp)myTag.sp.position.copy(rHead.position).y+=.35;
   for(const id in others)if(performance.now()-others[id].seen>5000)drop(id);
   if(!peer||!conns.length)return;
-  const d={id:peer.id,sc:score,v:!!mic,n:fields.name,c:color,m:map,k:save.wear,car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
+  const d={id:peer.id,dn:dino,sc:score,v:!!mic,n:fields.name,c:color,m:map,k:worn(),car:driving?[cars.indexOf(driving),driving.g.position.x,driving.g.position.z,driving.g.rotation.y]:0,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
   conns.forEach(c=>{if(c.open)c.send(d)});
 },50);
 draw(); drawBoard(); drawMenu();
@@ -474,16 +476,33 @@ draw(); drawBoard(); drawMenu();
 let save={coins:0,own:[0],wear:0};
 try{Object.assign(save,JSON.parse(localStorage.getItem('turtleSave')))}catch(e){}
 const store=()=>{try{localStorage.setItem('turtleSave',JSON.stringify(save))}catch(e){}};
-const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60]];
+const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60],['Party hat',10],['Beanie',12],['Bow',12],['Flower',12],['Clown nose',15],['Mustache',18],['Headphones',20],['Eye patch',20],['Chef hat',25],['Cowboy hat',30],['Propeller',35],['Horns',40],['Viking',50],['Wizard',55],['Halo',80]];
 function dress(head,k){
   if(head.userData.k===k&&head.getObjectByName('hat'))return;
   const old=head.getObjectByName('hat'); if(old)head.remove(old);
   const g=new THREE.Group(); g.name='hat'; head.add(g); head.userData.k=k;
-  const part=(geo,c,x,y,z)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.set(x,y,z);g.add(m)};
+  const part=(geo,c,x,y,z)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.set(x,y,z);g.add(m);return m};
+  const orb=(r,c,x,y,z)=>part(new THREE.SphereGeometry(r,16,12),c,x,y,z), bx=(w,h,d,c,x,y,z)=>part(new THREE.BoxGeometry(w,h,d),c,x,y,z);
+  const ring=(r,t,c,x,y,z,arc)=>part(new THREE.TorusGeometry(r,t,10,28,arc||Math.PI*2),c,x,y,z), both=f=>[-1,1].forEach(f);
   const cyl=(a,b,h)=>new THREE.CylinderGeometry(a,b,h,24);
   if(k===1){part(cyl(.1,.13,.07),0xe5383b,0,.15,0);part(new THREE.BoxGeometry(.14,.02,.12),0xe5383b,0,.125,-.15)}
   if(k===2)[-.065,.065].forEach(x=>part(new THREE.BoxGeometry(.11,.05,.02),0x050505,x,.035,-.215));
   if(k===3){part(cyl(.16,.16,.02),0x111111,0,.13,0);part(cyl(.1,.1,.2),0x111111,0,.24,0)}
+  if(k===5){part(cyl(0,.09,.22),0x9b4dff,0,.24,0);orb(.028,0xffd23f,0,.36,0)}
+  if(k===6){orb(.13,0x2f6bff,0,.09,.01).scale.y=.8;orb(.04,0xffffff,0,.21,.01)}
+  if(k===7){both(d=>part(cyl(0,.05,.09),0xff5fa8,d*.05,.16,0).rotation.z=d*Math.PI/2);orb(.025,0xff2d95,0,.16,0)}
+  if(k===8){for(let i=0;i<6;i++)orb(.028,0xffffff,.09+.035*Math.cos(i),.12,.035*Math.sin(i));orb(.025,0xffd23f,.09,.135,0)}
+  if(k===9)orb(.038,0xe5383b,0,0,-.19);
+  if(k===10)both(d=>bx(.07,.025,.02,0x3a2410,d*.035,-.035,-.182).rotation.z=-d*.35);
+  if(k===11){ring(.17,.014,0x222222,0,0,0,Math.PI);both(d=>orb(.05,0xe5383b,d*.17,0,0).scale.x=.6)}
+  if(k===12){bx(.08,.065,.02,0x050505,.065,.035,-.22);bx(.34,.012,.012,0x050505,0,.075,-.16)}
+  if(k===13){part(cyl(.09,.09,.13),0xffffff,0,.19,0);orb(.12,0xffffff,0,.28,0).scale.y=.6}
+  if(k===14){part(cyl(.22,.22,.018),0x8a5a2b,0,.13,0);part(cyl(.08,.11,.12),0x8a5a2b,0,.2,0)}
+  if(k===15){orb(.11,0xe5383b,0,.1,0).scale.y=.6;part(cyl(.008,.008,.07),0x222222,0,.2,0);bx(.22,.008,.035,0xffd23f,0,.24,0)}
+  if(k===16)both(d=>part(cyl(0,.035,.12),0xb3121f,d*.09,.17,0).rotation.z=-d*.4);
+  if(k===17){orb(.13,0x888f99,0,.08,0).scale.y=.75;both(d=>part(cyl(0,.035,.15),0xf0e6c8,d*.16,.16,0).rotation.z=-d*.9)}
+  if(k===18){part(cyl(.19,.19,.015),0x2b2f88,0,.12,0);part(cyl(0,.11,.3),0x2b2f88,0,.27,0);orb(.025,0xffd23f,0,.24,-.07)}
+  if(k===19)ring(.11,.016,0xffe45c,0,.26,0).rotation.x=Math.PI/2;
   if(k===4){part(cyl(.11,.1,.06),0xffc21a,0,.15,0);for(let i=0;i<6;i++)part(cyl(0,.025,.07),0xffc21a,.095*Math.cos(i),.21,.095*Math.sin(i))}
 }
 function sign(w,h,x,y,z,ry,onClick){
@@ -493,15 +512,78 @@ function sign(w,h,x,y,z,ry,onClick){
   m.userData.write=lines=>{const g=c.getContext('2d');g.fillStyle='#17191c';g.fillRect(0,0,512,c.height);g.fillStyle='#fff';g.font='bold 34px sans-serif';g.textAlign='center';lines.forEach((l,i)=>g.fillText(l,256,(i+.65)*c.height/lines.length));t.needsUpdate=true};
   m.userData.click=onClick; return m;
 }
-const shop=sign(2.4,2,10.8,1.3,15,-Math.PI/2,uv=>{
-  const i=Math.floor((1-uv.y)*6)-1; if(i<0||i>4)return;
-  if(!save.own.includes(i)){if(save.coins<ITEMS[i][1])return;save.coins-=ITEMS[i][1];save.own.push(i)}
-  save.wear=i; store(); drawShop(); dress(rHead,i);
+let preview=null;
+const worn=()=>preview===null?save.wear:preview;
+const shop=sign(2.8,2.4,10.8,1.35,15,-Math.PI/2,uv=>{
+  const row=Math.floor((1-uv.y)*11)-1; if(row<0||row>9)return;
+  const i=row+(uv.x<.5?0:10);
+  if(!save.own.includes(i)&&preview===i&&save.coins>=ITEMS[i][1]){save.coins-=ITEMS[i][1];save.own.push(i)}
+  if(save.own.includes(i)){save.wear=i;preview=null;store()}else preview=i;
+  drawShop();
 });
-function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...ITEMS.map(([n,c],i)=>n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins'))])}
+function drawShop(){
+  const t=shop.material.map, c=t.image, g=c.getContext('2d'), h=c.height/11;
+  g.fillStyle='#17191c';g.fillRect(0,0,512,c.height);g.textAlign='center';g.textBaseline='middle';
+  g.fillStyle='#fff';g.font='bold 22px sans-serif';g.fillText('Coins: '+save.coins+'  |  Tap to try, tap again to buy',256,h/2);
+  ITEMS.forEach(([n,cost],i)=>{
+    const x=i<10?4:260, y=(i%10+1)*h;
+    g.fillStyle=preview===i?'#8a5a00':save.wear===i?'#2f6bff':'#343945';g.fillRect(x,y+2,248,h-4);
+    g.fillStyle='#fff';g.fillText(n+(save.own.includes(i)?'':'  '+cost),x+124,y+h/2);
+  });
+  t.needsUpdate=true;
+}
+// store mirror: your own head only shows up inside the reflection
+const selfHead=rHead.clone(); ['hat','dino'].forEach(n=>{const o=selfHead.getObjectByName(n);if(o)selfHead.remove(o)});
+selfHead.userData={}; selfHead.visible=false; scene.add(selfHead);
+let storeMirror=null;
+if(THREE.Reflector){
+  storeMirror=new THREE.Reflector(new THREE.PlaneGeometry(3.6,2.5),{textureWidth:1024,textureHeight:712,color:0x999999});
+  storeMirror.position.set(8,1.3,17.82); storeMirror.rotation.y=Math.PI; storeMirror.visible=false; scene.add(storeMirror);
+  const reflect=storeMirror.onBeforeRender;
+  storeMirror.onBeforeRender=(...a)=>{selfHead.visible=true;reflect.apply(storeMirror,a);selfHead.visible=false};
+}
+function fitting(){
+  const h=camera.getWorldPosition(new V());
+  if(preview!==null&&(map!==2||h.x<5||h.x>11||h.z<12||h.z>18)){preview=null;drawShop()}
+  dress(rHead,worn()); dress(selfHead,worn());
+  suit(rHead,torso,dino); suit(selfHead,rTorso,dino);
+  selfHead.position.copy(rHead.position); selfHead.quaternion.copy(rHead.quaternion);
+}
 const levelSign=sign(1.6,.6,2.6,1.4,2,-Math.PI*.75,()=>{level++;pickMap(3)});
 dress(rHead,save.wear); drawShop();
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
+
+// dinosaur player model
+let dino=false;
+const dinoMat=std({color:0x7a9a2e}), dinoBelly=std({color:0xd9c98a}), spikeMat=std({color:0xd9531e});
+function dinoHead(){
+  const g=new THREE.Group(); g.name='dino';
+  blob(g,dinoMat,.15,.14,.17,0,.02,0); blob(g,dinoMat,.11,.07,.2,0,0,-.2); blob(g,dinoBelly,.1,.035,.18,0,-.08,-.17);
+  [-.09,.09].forEach(x=>{ball(.04,0xffd23f,g).position.set(x,.09,-.12);ball(.018,0x111111,g).position.set(x,.09,-.156)});
+  for(let i=-3;i<=3;i+=2){const t=new THREE.Mesh(new THREE.ConeGeometry(.014,.045,8),std({color:0xffffff}));t.position.set(i*.025,-.045,-.34);t.rotation.x=Math.PI;g.add(t)}
+  return g;
+}
+function dinoBody(){
+  const g=new THREE.Group(); g.name='dino';
+  blob(g,dinoMat,.22,.3,.19,0,0,.03); blob(g,dinoBelly,.16,.24,.08,0,-.02,-.11);
+  const tail=new THREE.Mesh(new THREE.ConeGeometry(.13,.7,20),dinoMat); tail.position.set(0,-.24,.43); tail.rotation.x=Math.PI*.6; g.add(tail);
+  [.24,.1,-.04,-.18].forEach(y=>{const c=new THREE.Mesh(new THREE.ConeGeometry(.04,.12,10),spikeMat);c.position.set(0,y,.23);c.rotation.x=Math.PI/2;g.add(c)});
+  [-.1,.1].forEach(x=>blob(g,dinoMat,.08,.12,.09,x,-.28,-.02));
+  return g;
+}
+function suit(head,body,on){
+  [[head,dinoHead],[body,dinoBody]].forEach(([p,make])=>{
+    let d=p.getObjectByName('dino');
+    if(!d){if(!on)return;d=make();p.add(d)}
+    p.children.forEach(c=>c.visible=c===d?on:!on);
+  });
+}
+const statue=new THREE.Group(); statue.position.set(-56,0,111); statue.visible=false; scene.add(statue);
+const sh=dinoHead(), sb=dinoBody();
+sh.scale.setScalar(5); sh.position.set(0,4.1,-.6); sb.scale.setScalar(5); sb.position.set(0,2,0); statue.add(sh,sb);
+const dinoSign=sign(1.8,.7,-56,1.3,107.5,Math.PI,()=>{dino=!dino;drawDino()});
+function drawDino(){dinoSign.userData.write(dino?['Tap to be a','TURTLE again']:['Tap to become','a DINOSAUR'])}
+drawDino();
 
 // cars
 const cars=[[-2,5,0xd62828],[2,11,0x1d4ed8],[-2,19,0xf2b705]].map(([x,z,c])=>{
@@ -552,7 +634,8 @@ function onMap(){
   clearPoop();
   driving=null; rig.rotation.y=0;
   cars.forEach(c=>{c.g.visible=map===2||(!!c.bike&&map===4);c.g.position.set(c.home[0],0,c.home[1]);c.g.rotation.y=0});
-  shop.visible=map===2; levelSign.visible=map===3;
+  if(storeMirror)storeMirror.visible=map===2;
+  shop.visible=statue.visible=dinoSign.visible=map===2; levelSign.visible=map===3;
   levelSign.userData.write(['Level '+level,'Pull trigger for harder level']);
 }
 
@@ -815,6 +898,7 @@ renderer.setAnimationLoop(()=>{
     setArm(rArms[i],i?1:-1,torso.position,face,h.mesh.position);
   });
   police(dt);
+  fitting();
   war(dt);
   sandbox(dt);
   renderer.render(scene,camera);
