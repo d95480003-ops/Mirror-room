@@ -78,6 +78,8 @@ const MAPS=[
   }});
   [[-5,8],[-5,16],[-5,23],[5,7],[5,21]].forEach(([x,z])=>a.push([.25,1.4,.25,x,z,0x6b4a2b],[1.3,1.3,1.3,x,z,0x2f7d32,1.4,'t']));
   [2,10,18].forEach(z=>a.push([.12,3,.12,-4.3,z,0x222222],[.4,.2,.4,-4.3,z,0xfff2b0,3]));
+  // secret gun store behind the west towers
+  a.push([.3,3,6,-18.8,13,0x2b2f36],[.3,3,6,-12.4,13,0x2b2f36],[6.7,3,.3,-15.6,10,0x2b2f36],[4.8,3,.3,-16.4,16,0x2b2f36],[6.7,.2,6.3,-15.6,13,0x17191c,3]);
   // the shop, door on the road side
   a.push([.3,3,6,11,15,0x9b3d3d],[6,3,.3,8,12,0x9b3d3d],[6,3,.3,8,18,0x9b3d3d],[.3,3,2,5,13,0x9b3d3d],[.3,3,2,5,17,0x9b3d3d],[.3,.6,2,5,15,0xffd23f,2.4],[6.4,.2,6.4,8,15,0x333333,3]);
   return a}},
@@ -558,6 +560,22 @@ const guns=[[1.15,0xff2d95,1],[1.65,0x00b7ff,2]].map(([x,c,k])=>{
   shape(new THREE.CylinderGeometry(.035,.035,.12,16),0xff7a1a,0,.01,-.23,g).rotation.x=Math.PI/2;
   const g0={g,k,home:new V(x,.56,-2)}; g.position.copy(g0.home); stand.add(g); return g0;
 });
+// name, x, z, turn, body length, barrel length, magazine, stock, scope, color
+const armory=new THREE.Group(); scene.add(armory);
+[['AK-47',-17.8,10.4,1.57,.3,.24,.16,1,0,0x8a5a2b],['Glock 19',-16.6,10.4,1.57,.16,.02,.05,0,0,0x22252b],['M4',-15.4,10.4,1.57,.3,.2,.14,1,1,0x3a3f47],
+ ['Shotgun',-14.2,10.4,1.57,.28,.34,0,1,0,0x6b4a2b],['Sniper',-13.1,10.4,1.57,.34,.4,.06,1,1,0x2f5d3a],['SMG',-18.4,11,0,.2,.08,.18,0,0,0x444a55],
+ ['Revolver',-18.4,12.1,0,.12,.1,0,0,0,0xc9c9d4],['Desert Eagle',-18.4,13.2,0,.2,.05,.05,0,0,0xd4af37],['Minigun',-18.4,14.3,0,.34,.3,.12,0,0,0x777f8c],['Ray blaster',-18.4,15.4,0,.22,.1,0,0,1,0xa04dff]
+].forEach(([name,x,z,turn,len,bar,mag,stock,scope,c],n)=>{
+  const g=new THREE.Group(), bx=(w,h,d,y,z2,col=c)=>shape(new THREE.BoxGeometry(w,h,d),col,0,y,z2,g);
+  bx(.05,.08,len,0,-len/4); bx(.045,.12,.05,-.09,.03,0x22252b); bx(.03,.03,bar,.015,-len*.75-bar/2,0x17191c);
+  if(mag)bx(.035,mag,.05,-.04-mag/2,-len/3,0x17191c);
+  if(stock)bx(.045,.09,.18,-.02,len/4+.09);
+  if(scope)bx(.035,.035,.14,.065,-len/4,0x17191c);
+  const gun={g,k:1+n%2,home:new V(x,1.15,z),turn,rack:armory};
+  g.position.copy(gun.home); g.rotation.y=turn; armory.add(g); guns.push(gun);
+  const t=tag(name); t.scale.set(.5,.094,1); t.position.set(x,1.4,z); armory.add(t);
+});
+guns.forEach(x=>{x.rack=x.rack||stand;x.turn=x.turn||0});
 function shoot(i){
   const c=renderer.xr.getController(i); c.updateMatrixWorld(true);
   const m=new THREE.Mesh(new THREE.SphereGeometry(.035,12,8),PAINT[gunIn[i].k]); scene.add(m);
@@ -565,12 +583,12 @@ function shoot(i){
   m.position.setFromMatrixPosition(c.matrixWorld).addScaledVector(dir,.3);
   flying.push({m,v:dir.multiplyScalar(14),age:0,k:gunIn[i].k});
 }
-function dropGun(i){const gun=gunIn[i];if(gun){gunIn[i]=null;stand.add(gun.g);gun.g.position.copy(gun.home)}}
+function dropGun(i){const gun=gunIn[i];if(gun){gunIn[i]=null;gun.rack.add(gun.g);gun.g.position.copy(gun.home);gun.g.rotation.y=gun.turn}}
 function grab(i){
-  if(map===4&&!held[i]&&!gunIn[i]){
+  if((map===4||map===2)&&!held[i]&&!gunIn[i]){
     const p=hands[i].mesh.position;
-    const gun=guns.find(x=>!gunIn.includes(x)&&p.distanceTo(x.home)<.45);
-    if(gun){gunIn[i]=gun;renderer.xr.getController(i).add(gun.g);gun.g.position.set(0,0,0);return}
+    const gun=guns.find(x=>x.rack.visible&&!gunIn.includes(x)&&p.distanceTo(x.home)<.45);
+    if(gun){gunIn[i]=gun;renderer.xr.getController(i).add(gun.g);gun.g.position.set(0,0,0);gun.g.rotation.y=0;return}
   }
   if(poopMap()&&!held[i]&&!gunIn[i]&&hands[i].mesh.position.distanceTo(shoulder())<.3)held[i]={m:poop(),last:new V(),v:new V(),mark:null};
 }
@@ -581,7 +599,7 @@ function release(i){
 }
 [0,1].forEach(i=>{const c=renderer.xr.getController(i);c.addEventListener('squeezestart',()=>grab(i));c.addEventListener('squeezeend',()=>release(i))});
 function sandbox(dt){
-  stash.visible=poopMap(); stand.visible=map===4; stash.position.copy(shoulder());
+  stash.visible=poopMap(); stand.visible=map===4; armory.visible=map===2; stash.position.copy(shoulder());
   held.forEach((h,i)=>{
     if(!h)return;
     const p=hands[i].mesh.position;
@@ -689,16 +707,16 @@ hold('bJump',()=>jumping=true,()=>jumping=false);
 hold('bWheel',()=>keys.KeyB=true,()=>keys.KeyB=false);
 hold('bCar',()=>toggleCar());
 hold('bGrab',()=>{
-  if(!poopMap())return flash2('Grab works in School and Sandbox');
+  if(!poopMap()&&map!==2&&!gunIn[1])return flash2('Nothing to grab here');
   if(held[1]){held[1].v.copy(look().multiplyScalar(8));return release(1)}
   if(gunIn[1])return dropGun(1);
   const me=camera.getWorldPosition(new V());
-  const gun=map===4&&guns.find(x=>Math.hypot(x.home.x-me.x,x.home.z-me.z)<1.2);
-  if(gun){gunIn[1]=gun;camera.add(gun.g);gun.g.position.set(.12,-.14,-.4)}
-  else held[1]={m:poop(),last:hands[1].mesh.position.clone(),v:new V(),mark:null};
+  const far=x=>Math.hypot(x.home.x-me.x,x.home.z-me.z), gun=guns.filter(x=>x.rack.visible&&far(x)<1.2).sort((a,b)=>far(a)-far(b))[0];
+  if(gun){gunIn[1]=gun;camera.add(gun.g);gun.g.position.set(.12,-.14,-.4);gun.g.rotation.y=0}
+  else if(poopMap())held[1]={m:poop(),last:hands[1].mesh.position.clone(),v:new V(),mark:null};
 });
 hold('bUse',()=>{
-  if(!gunIn[1])return flash2('Grab a gun in Sandbox first');
+  if(!gunIn[1])return flash2('Grab a gun first');
   const dir=look(), m=new THREE.Mesh(new THREE.SphereGeometry(.035,12,8),PAINT[gunIn[1].k]); scene.add(m);
   m.position.copy(camera.getWorldPosition(new V())).addScaledVector(dir,.4);
   flying.push({m,v:dir.multiplyScalar(14),age:0,k:gunIn[1].k});
