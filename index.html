@@ -123,10 +123,24 @@ function move(dt){
   }else if(holding){
     holding=false;
     history.forEach(v=>vel.add(v));
-    if(history.length)vel.multiplyScalar(1.15/history.length).clampLength(0,6.5);
+    if(history.length)vel.multiplyScalar(1.35/history.length).clampLength(0,8);
     history.length=0;
   }
-  if(rig.position.y<0){rig.position.y=0;vel.y=Math.max(0,vel.y);vel.x*=.85;vel.z*=.85}
+  // arm swing: pump both arms to run the way you're looking
+  let swing=Infinity;
+  for(const h of hands){
+    const sp=h.on&&h.last?Math.min(h.grip.position.distanceTo(h.last)/dt,4):0;
+    swing=Math.min(swing,sp);
+    h.speed=(h.speed||0)*.85+sp*.15;
+    if(h.on)h.last=h.grip.position.clone();
+  }
+  const pump=Math.min(hands[0].speed,hands[1].speed);
+  if(!count&&rig.position.y<.05&&pump>.5){
+    const d=camera.getWorldDirection(new V()); d.y=0; d.normalize();
+    const v=Math.min(pump*2,4.5);
+    vel.x=d.x*v; vel.z=d.z*v;
+  }
+  if(rig.position.y<0){rig.position.y=0;vel.y=Math.max(0,vel.y);vel.x*=.9;vel.z*=.9}
   rig.updateMatrixWorld(true);
   const head=camera.getWorldPosition(new V()), fix=collide(head,.2).sub(head);
   if(fix.lengthSq()>0){
