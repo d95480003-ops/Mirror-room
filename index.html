@@ -106,7 +106,11 @@ function move(dt){
     if(!h.on)continue;
     rig.updateMatrixWorld(true);
     const p=h.grip.getWorldPosition(new V());
-    if(h.anchor&&p.clone().sub(h.anchor).dot(h.n)>.02)h.anchor=null;
+    if(h.anchor){
+      const off=p.clone().sub(h.anchor), away=off.dot(h.n);
+      if(away>.005||off.length()>.8)h.anchor=null;
+      else h.anchor.addScaledVector(off.addScaledVector(h.n,-away),.12);
+    }
     if(h.anchor){total.add(h.anchor.clone().sub(p));count++;continue}
     const c=collide(p,R);
     if(c.distanceTo(p)>.0005){
