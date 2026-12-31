@@ -17,6 +17,7 @@ p{margin:8px auto 0;max-width:34em;font-size:14px}
 <body>
 <div id="ui"><button id="vr" disabled>Checking for VR…</button><p id="msg">On a flat screen: drag to look, WASD to walk.</p></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
 const V=THREE.Vector3, MZ=-5;
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -171,6 +172,127 @@ cv.onpointermove=e=>{
   yaw+=(e.clientX-drag[0])*.005; pitch=Math.max(-1.3,Math.min(1.3,pitch+(e.clientY-drag[1])*.005));
   drag=[e.clientX,e.clientY];
 };
+
+// name tags
+function tag(text){
+  const c=document.createElement('canvas'); c.width=512; c.height=96;
+  const g=c.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,512,96);
+  g.fillStyle='#fff'; g.font='bold 56px sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(text,256,50);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));
+  sp.scale.set(.64,.12,1); return sp;
+}
+// corner computer
+const fields={name:'',code:''}; let active='name', status='Pick a name and a room code';
+const screen=document.createElement('canvas'); screen.width=1024; screen.height=768;
+const tex=new THREE.CanvasTexture(screen);
+const pc=new THREE.Mesh(new THREE.PlaneGeometry(1.6,1.2),new THREE.MeshBasicMaterial({map:tex}));
+pc.position.set(-4,1.1,-4); pc.rotation.y=Math.PI/4; scene.add(pc); mirror.add(pc.clone());
+const keysOn=[];
+function key(label,x,y,w,h,on,lit){
+  const g=screen.getContext('2d');
+  g.fillStyle=lit?'#2f6bff':'#343945'; g.fillRect(x+4,y+4,w-8,h-8);
+  g.fillStyle='#fff'; g.font='bold 40px sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(label,x+w/2,y+h/2);
+  keysOn.push({x,y,w,h,on});
+}
+function draw(){
+  const g=screen.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,1024,768); keysOn.length=0;
+  key('Name: '+fields.name,12,12,1000,100,()=>active='name',active==='name');
+  key('Code: '+fields.code,12,120,1000,100,()=>active='code',active==='code');
+  [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].forEach((ch,i)=>key(ch,12+(i%9)*111,236+Math.floor(i/9)*100,111,100,()=>{if(fields[active].length<12)fields[active]+=ch}));
+  key('Delete',12,644,300,100,()=>fields[active]=fields[active].slice(0,-1));
+  key('Join room',712,644,300,100,join,true);
+  g.fillStyle='#fff'; g.font='26px sans-serif'; g.fillText(status,512,694);
+  tex.needsUpdate=true;
+}
+const ray=new THREE.Raycaster();
+function press(){
+  pc.updateMatrixWorld(true);
+  const hit=ray.intersectObject(pc)[0]; if(!hit)return;
+  const x=hit.uv.x*1024,y=(1-hit.uv.y)*768;
+  const k=keysOn.find(k=>x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h);
+  if(k){k.on();if(myTag.text!==fields.name)setMyTag();draw()}
+}
+[0,1].forEach(i=>{
+  const c=renderer.xr.getController(i); rig.add(c);
+  c.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(),new V(0,0,-4)]),new THREE.LineBasicMaterial({color:0x2f6bff})));
+  c.addEventListener('selectstart',()=>{
+    c.updateMatrixWorld(true);
+    ray.ray.origin.setFromMatrixPosition(c.matrixWorld);
+    ray.ray.direction.set(0,0,-1).transformDirection(c.matrixWorld); press();
+  });
+});
+let down=null;
+cv.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+cv.addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>8)return;
+  ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},camera); press();
+});
+const myTag={text:'',sp:null};
+function setMyTag(){
+  if(myTag.sp)mirror.remove(myTag.sp);
+  myTag.text=fields.name; myTag.sp=fields.name?tag(fields.name):null;
+  if(myTag.sp)mirror.add(myTag.sp);
+}
+
+// multiplayer: the first person with a code hosts and passes messages on
+let peer=null, conns=[], others={}, tries=0;
+function say(t){status=t;draw()}
+function drop(id){const o=others[id];if(o){scene.remove(o.real.g);mirror.remove(o.ref.g);delete others[id]}}
+function leave(){const old=peer;peer=null;conns=[];Object.keys(others).forEach(drop);if(old)old.destroy()}
+function join(){
+  if(!fields.name||!fields.code)return say('Type a name and a code first');
+  if(typeof Peer==='undefined')return say('Online play could not load');
+  leave(); say('Connecting...');
+  const room='mirrorroom-d954-'+fields.code, me=peer=new Peer(room);
+  me.on('open',()=>{if(peer===me)say('In room '+fields.code)});
+  me.on('connection',c=>{if(conns.length<7)wire(c);else c.on('open',()=>c.close())});
+  me.on('error',e=>{
+    if(peer!==me)return;
+    if(e.type!=='unavailable-id')return say('Could not connect. Press Join again');
+    me.destroy();
+    const guest=peer=new Peer();
+    guest.on('open',()=>{
+      const c=guest.connect(room); wire(c);
+      c.on('open',()=>say('Joined room '+fields.code));
+      c.on('close',()=>{if(peer===guest){say('Reconnecting...');setTimeout(()=>{if(peer===guest)join()},500+Math.random()*2000)}});
+    });
+    guest.on('error',()=>{if(peer===guest)say('Could not connect. Press Join again')});
+  });
+}
+function wire(c){
+  c.on('open',()=>conns.push(c));
+  c.on('data',d=>{
+    if(!d||!d.id||!Array.isArray(d.p))return;
+    conns.forEach(o=>{if(o!==c&&o.open&&o.peer!==d.id)o.send(d)});
+    show(d);
+  });
+  c.on('close',()=>{conns=conns.filter(o=>o!==c);drop(c.peer)});
+}
+function body(parent,name){
+  const g=new THREE.Group(), head=rHead.clone(), t=torso.clone();
+  const a=ball(R,0xff7a1a,g), b=ball(R,0xff7a1a,g), label=tag(name);
+  head.children[0].material=mat(0xff7a1a); t.material=mat(0xff7a1a);
+  g.add(head,t,label); parent.add(g); return {g,head,t,a,b,label};
+}
+function show(d){
+  let o=others[d.id];
+  if(!o){const n=String(d.n).slice(0,12);o=others[d.id]={real:body(scene,n),ref:body(mirror,n)}}
+  o.seen=performance.now();
+  for(const m of [o.real,o.ref]){
+    m.head.position.fromArray(d.p); m.head.quaternion.fromArray(d.q);
+    m.t.position.set(d.p[0],Math.max(.12,d.p[1]-.45),d.p[2]);
+    m.a.position.fromArray(d.a); m.b.position.fromArray(d.b);
+    m.label.position.set(d.p[0],d.p[1]+.35,d.p[2]);
+  }
+}
+setInterval(()=>{
+  if(myTag.sp)myTag.sp.position.copy(rHead.position).y+=.35;
+  for(const id in others)if(performance.now()-others[id].seen>5000)drop(id);
+  if(!peer||!conns.length)return;
+  const d={id:peer.id,n:fields.name,p:rHead.position.toArray(),q:rHead.quaternion.toArray(),a:hands[0].mesh.position.toArray(),b:hands[1].mesh.position.toArray()};
+  conns.forEach(c=>{if(c.open)c.send(d)});
+},50);
+draw();
 
 const clock=new THREE.Clock();
 renderer.setAnimationLoop(()=>{
