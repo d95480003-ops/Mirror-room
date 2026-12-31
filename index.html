@@ -80,16 +80,56 @@ setMap(0);
 
 const ball=(r,c,p)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(r,20,14),mat(c));p.add(m);return m};
 const BLUE=0x2f6bff;
-const torso=new THREE.Mesh(new THREE.CylinderGeometry(.17,.12,.45,16),mat(BLUE)); scene.add(torso);
+// turtle textures are painted here so no image files are needed
+function paintTex(draw){
+  const c=document.createElement('canvas'); c.width=c.height=1024; draw(c.getContext('2d'));
+  const t=new THREE.CanvasTexture(c); t.anisotropy=8; return t;
+}
+function spots(g,base,n,size){
+  g.fillStyle=base; g.fillRect(0,0,1024,1024);
+  for(let i=0;i<n;i++){
+    const x=Math.random()*1024,y=Math.random()*1024,r=size*(.4+Math.random());
+    const f=g.createRadialGradient(x,y,0,x,y,r), v=Math.random()<.5?'0,0,0':'255,255,220';
+    f.addColorStop(0,'rgba('+v+',.22)'); f.addColorStop(1,'rgba('+v+',0)'); g.fillStyle=f; g.fillRect(x-r,y-r,r*2,r*2);
+  }
+}
+const skinTex=paintTex(g=>spots(g,'#6fae4c',1400,22));
+const shellTex=paintTex(g=>{
+  spots(g,'#e8e8e8',500,50);
+  for(let row=0;row<8;row++)for(let col=0;col<9;col++){
+    const x=col*128+(row%2)*64,y=row*140;
+    g.beginPath(); for(let k=0;k<6;k++){const a=k*Math.PI/3+Math.PI/6;g.lineTo(x+74*Math.cos(a),y+80*Math.sin(a))} g.closePath();
+    g.strokeStyle='rgba(30,20,5,.75)'; g.lineWidth=9; g.stroke();
+    g.lineWidth=3; g.strokeStyle='rgba(30,20,5,.3)'; g.save(); g.translate(x,y); g.scale(.6,.6); g.translate(-x,-y); g.stroke(); g.restore();
+  }
+});
+const std=o=>new THREE.MeshStandardMaterial(Object.assign({roughness:.42,metalness:.05},o));
+const skinMat=std({map:skinTex}), shellMat=std({map:shellTex,color:0x3d8b37});
+const bellyMat=std({color:0xe8cf8a,roughness:.55});
+function blob(parent,m,sx,sy,sz,x,y,z){
+  const b=new THREE.Mesh(new THREE.SphereGeometry(1,48,32),m); b.scale.set(sx,sy,sz); b.position.set(x,y,z); parent.add(b); return b;
+}
+const torso=new THREE.Group(); scene.add(torso);
+blob(torso,shellMat,.23,.29,.17,0,0,.05);
+blob(torso,bellyMat,.17,.24,.08,0,-.01,-.08);
+[-.1,.1].forEach(x=>blob(torso,skinMat,.07,.09,.08,x,-.27,-.03));
+const armGeo=new THREE.CylinderGeometry(.04,.055,1,24);
+const arm=parent=>{const m=new THREE.Mesh(armGeo,skinMat);parent.add(m);return m};
+const UP=new V(0,1,0);
+function setArm(m,side,body,face,hand){
+  const from=new V(side*.18,.12,0).applyAxisAngle(UP,face).add(body), d=hand.clone().sub(from), len=d.length();
+  m.position.copy(from).addScaledVector(d,.5); m.scale.y=Math.max(.01,len); m.quaternion.setFromUnitVectors(UP,d.normalize());
+}
+const myArms=[arm(scene),arm(scene)];
 const rTorso=torso.clone(); mirror.add(rTorso);
 const rHead=new THREE.Group(); mirror.add(rHead);
-ball(.17,BLUE,rHead);
-[-.065,.065].forEach(x=>{ball(.045,0xffffff,rHead).position.set(x,.03,-.14);ball(.022,0x111111,rHead).position.set(x,.03,-.18)});
+blob(rHead,skinMat,.16,.14,.18,0,0,0);
+[-.065,.065].forEach(x=>{ball(.045,0xffffff,rHead).position.set(x,.035,-.158);ball(.022,0x111111,rHead).position.set(x,.035,-.198)});
 
 const R=.08;
 const hands=[0,1].map(i=>{
   const grip=renderer.xr.getControllerGrip(i); rig.add(grip);
-  const mesh=ball(R,BLUE,scene), ref=ball(R,BLUE,mirror);
+  const mesh=ball(R,BLUE,scene), ref=ball(R,BLUE,mirror); mesh.material=ref.material=skinMat;
   return {grip,mesh,ref,anchor:null,n:new V(),on:false,src:null};
 });
 hands.forEach(h=>{
@@ -225,14 +265,15 @@ function draw(){
   g.fillStyle='#fff'; g.font='26px sans-serif'; g.fillText(status,512,694);
   tex.needsUpdate=true;
 }
-const COLORS=['#2f6bff','#e5383b','#2bb24c','#ffc21a','#9b4dff','#ff5fa8']; let color=0;
+const rArms=[arm(mirror),arm(mirror)];
+const COLORS=['#3d8b37','#e5383b','#2f6bff','#ffc21a','#9b4dff','#ff5fa8']; let color=0;
 const board=document.createElement('canvas'); board.width=448; board.height=768;
 const boardTex=new THREE.CanvasTexture(board);
 const pal=new THREE.Mesh(new THREE.PlaneGeometry(.7,1.2),new THREE.MeshBasicMaterial({map:boardTex}));
 pal.position.set(-2.72,1.1,-4.48); pal.rotation.y=Math.PI/4; scene.add(pal); mirror.add(pal.clone());
 function drawBoard(){
   const g=board.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,448,768);
-  g.fillStyle='#fff'; g.font='bold 48px sans-serif'; g.textAlign='center'; g.fillText('Your color',224,80);
+  g.fillStyle='#fff'; g.font='bold 48px sans-serif'; g.textAlign='center'; g.fillText('Shell color',224,80);
   COLORS.forEach((c,i)=>{
     const x=24+(i%2)*208,y=120+Math.floor(i/2)*208;
     if(i===color){g.fillStyle='#fff';g.fillRect(x,y,192,192)}
@@ -242,7 +283,7 @@ function drawBoard(){
 }
 function paint(i){
   color=i;
-  [torso,rHead.children[0],...hands.flatMap(h=>[h.mesh,h.ref])].forEach(m=>m.material.color.set(COLORS[i]));
+  shellMat.color.set(COLORS[i]);
   drawBoard();
 }
 const menu=document.createElement('canvas'); menu.width=448; menu.height=768;
@@ -336,10 +377,10 @@ function wire(c){
   c.on('close',()=>{conns=conns.filter(o=>o!==c);drop(c.peer)});
 }
 function body(parent,name){
-  const g=new THREE.Group(), head=rHead.clone(), t=torso.clone();
-  const a=ball(R,0xff7a1a,g), b=ball(R,0xff7a1a,g), label=tag(name);
-  const skin=mat(COLORS[0]); [head.children[0],t,a,b].forEach(m=>m.material=skin);
-  g.add(head,t,label); parent.add(g); return {g,head,t,a,b,label,skin};
+  const g=new THREE.Group(), head=rHead.clone(), t=torso.clone(), label=tag(name);
+  const skin=shellMat.clone(); t.children[0].material=skin;
+  const a=ball(R,0,g), b=ball(R,0,g); a.material=b.material=skinMat;
+  g.add(head,t,label); parent.add(g); return {g,head,t,a,b,label,skin,arms:[arm(g),arm(g)]};
 }
 function show(d){
   let o=others[d.id];
@@ -351,6 +392,9 @@ function show(d){
     m.head.position.fromArray(d.p); m.head.quaternion.fromArray(d.q);
     m.t.position.set(d.p[0],Math.max(.12,d.p[1]-.45),d.p[2]);
     m.a.position.fromArray(d.a); m.b.position.fromArray(d.b);
+    const yaw=new THREE.Euler().setFromQuaternion(m.head.quaternion,'YXZ').y;
+    m.t.rotation.y=yaw;
+    setArm(m.arms[0],-1,m.t.position,yaw,m.a.position); setArm(m.arms[1],1,m.t.position,yaw,m.b.position);
     m.label.position.set(d.p[0],d.p[1]+.35,d.p[2]);
   }
 }
@@ -380,11 +424,13 @@ renderer.setAnimationLoop(()=>{
   const face=new THREE.Euler().setFromQuaternion(q,'YXZ').y;
   rHead.position.copy(head); rHead.quaternion.copy(q);
   torso.position.set(head.x+Math.sin(face)*.08,Math.max(.12,head.y-.45),head.z+Math.cos(face)*.08);
-  rTorso.position.copy(torso.position);
+  torso.rotation.y=face; rTorso.position.copy(torso.position); rTorso.rotation.y=face;
   hands.forEach((h,i)=>{
     if(vr&&h.on)h.mesh.position.copy(h.anchor||h.grip.getWorldPosition(new V()));
     else h.mesh.position.set(i?.3:-.3,-.6,-.15).applyAxisAngle(new V(0,1,0),face).add(head);
     h.ref.position.copy(h.mesh.position);
+    setArm(myArms[i],i?1:-1,torso.position,face,h.mesh.position);
+    setArm(rArms[i],i?1:-1,torso.position,face,h.mesh.position);
   });
   renderer.render(scene,camera);
 });
