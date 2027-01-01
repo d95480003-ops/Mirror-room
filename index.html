@@ -974,15 +974,18 @@ function caves(dt){
 }
 let cvGrind=0;
 // SECOND MOD MENU: equip it in the staff room, press X, it sits in your left hand
-const D={equipped:false,open:false,spam:false,wait:0,wasX:false}, copies=[];
+const AMOUNTS=[5,10,25,50], D={amount:1,left:0,last:null,equipped:false,open:false,spam:false,wait:0,wasX:false}, copies=[];
 const equipBtn=sign(1.4,.5,-11.5,1.4,8.15,0,()=>{if(!P.owner)return;D.equipped=!D.equipped;if(!D.equipped)D.open=D.spam=false;drawDup();tell(D.equipped?'Equipped. Press X':'Removed')});
-const handMenu=sign(.36,.3,0,1,0,0,uv=>{
-  const row=Math.floor((1-uv.y)*3);
-  if(row===1){D.spam=!D.spam;drawDup()}else if(row===2&&!dupHeld())tell('Hold an item first');
+const handMenu=sign(.36,.36,0,1,0,0,uv=>{
+  const row=Math.floor((1-uv.y)*4);
+  if(row===1)D.amount=(D.amount+1)%AMOUNTS.length;
+  else if(row===2){D.spam=!D.spam;D.left=AMOUNTS[D.amount]}
+  else if(row===3)dupHeld();
+  drawDup();
 });
 function drawDup(){
   equipBtn.userData.write([D.equipped?'UNEQUIP HAND MENU':'EQUIP HAND MENU','then press X']);
-  handMenu.userData.write(['DUPE MENU','SPAM DUPE: '+(D.spam?'ON':'off'),'DUPE ONCE']);
+  handMenu.userData.write(['DUPE MENU','AMOUNT: '+AMOUNTS[D.amount],D.spam?'STOP SPAM':'SPAM DUPE','DUPE ONCE']);
 }
 drawDup();
 const heldThing=()=>{
@@ -993,16 +996,18 @@ const heldThing=()=>{
   }
 };
 function dupHeld(){
-  const h=heldThing(); if(!h)return false;
+  // with empty hands it copies the last thing you held, so it works on every map
+  const h=heldThing()||D.last||{m:stash}; 
   h.m.updateMatrixWorld(true);
-  const m=h.m.clone(); h.m.getWorldPosition(m.position); h.m.getWorldQuaternion(m.quaternion);
-  const v=look().multiplyScalar(1.5); v.x+=Math.random()-.5; v.y+=1.5; v.z+=Math.random()-.5;
-  if(h.it){const o=item(h.it.type,m,m.position.clone());o.val=h.it.val;o.v.copy(v);o.copy=true}
-  else{scene.add(m);copies.push({m,v})}
+  const m=h.m.clone(); m.visible=true;
+  const v=look().multiplyScalar(1.5); v.x+=Math.random()*2-1; v.y+=1.5; v.z+=Math.random()*2-1;
+  m.position.copy(camera.getWorldPosition(new V())).addScaledVector(look(),.8);
+  if(h.it&&map===6){const o=item(h.it.type,m,m.position.clone());o.val=h.it.val;o.v.copy(v);o.copy=true}
+  else{scene.add(m);copies.push({m,v,age:0})}
+  // never keep more than 50 copies, so the game stays smooth
   const extra=items.filter(i=>i.copy&&i.held===null);
-  if(extra.length>40){scene.remove(extra[0].m);items.splice(items.indexOf(extra[0]),1)}
-  if(copies.length>60)scene.remove(copies.shift().m);
-  return true;
+  if(extra.length>50){scene.remove(extra[0].m);items.splice(items.indexOf(extra[0]),1)}
+  if(copies.length>50)scene.remove(copies.shift().m);
 }
 const toggleMenu=()=>{if(D.equipped)D.open=!D.open};
 const xBtn=document.createElement('button'); xBtn.textContent='X'; xBtn.hidden=true;
@@ -1030,8 +1035,10 @@ function dupes(dt){
     else handMenu.position.copy(camera.localToWorld(new V(-.25,0,-.75)));
     handMenu.lookAt(camera.getWorldPosition(new V()));
   }
-  if(D.spam&&D.open&&(D.wait-=dt)<0){D.wait=.2;dupHeld()}
+  const now=heldThing(); if(now)D.last=now;
+  if(D.spam&&D.open&&(D.wait-=dt)<0){D.wait=.12;dupHeld();if(--D.left<=0){D.spam=false;drawDup()}}
   for(const o of copies){
+    if((o.age+=dt)>4)continue; // landed copies stop using physics
     o.v.y-=9.8*dt; const next=o.m.position.clone().addScaledVector(o.v,dt), got=collide(next,.08);
     if(got.distanceTo(next)>.001){o.v.multiplyScalar(.5);o.v.y=Math.abs(o.v.y)>.6?Math.abs(o.v.y):0}
     o.m.position.copy(got);
