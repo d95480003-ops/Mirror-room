@@ -539,7 +539,7 @@ const shop=sign(2.4,2,10.8,1.3,15,-Math.PI/2,uv=>{
 function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...ITEMS.slice(0,save.own.includes(5)?6:5).map(([n,c],i)=>n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins'))])}
 const levelSign=sign(1.6,.6,2.6,1.4,2,-Math.PI*.75,()=>{level++;pickMap(3)});
 dress(rHead,save.wear); drawShop();
-shop.visible=true; shop.position.set(5.5,1.3,0); dummies.visible=false;
+shop.visible=true; shop.position.set(5.5,1.3,0);
 // secret: touch the tiny dinosaur in the city
 function secret(){
   if(map!==2||save.own.includes(5))return;
@@ -696,7 +696,7 @@ function onMap(){
 const poopMap=()=>map===1||map===4||map===5;
 // poop war: hit other players, or the practice dummies
 let score=0, gotHit=0;
-const dummies=new THREE.Group(); scene.add(dummies);
+const dummies=new THREE.Group(); dummies.visible=false; scene.add(dummies);
 [[-3,7],[3,11],[0,17]].forEach(([x,z])=>{const d=new THREE.Group();d.position.set(x,0,z);dummies.add(d);
   const part=(geo,c,y)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.y=y;d.add(m)};
   part(new THREE.CylinderGeometry(.22,.28,.9,16),0xe5383b,.45);part(new THREE.SphereGeometry(.2,16,12),0xffd23f,1.1)});
