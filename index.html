@@ -604,31 +604,40 @@ drawTurf(); turfSign.visible=true;
 let hud=null;
 function tell(t){if(hud)camera.remove(hud);hud=tag(t);hud.position.set(0,.22,-.8);hud.scale.set(.5,.09,1);hud.material.depthTest=false;camera.add(hud);T.said=performance.now()}
 const others2=()=>Object.values(others).filter(o=>o.u);
+const foes=()=>others2().filter(o=>!T.pair||T.pair.includes(o.u));
 function startTurf(){
   if(T.on)return;
   const peers=others2(), votes=[T.vote,...peers.map(o=>o.v)].filter(v=>v>0&&v<MAPS.length);
   const ids=[T.u,...peers.map(o=>o.u)];
-  const d={m:votes[Math.random()*votes.length|0],w:peers.length?ids[Math.random()*ids.length|0]:(Math.random()<.5?T.u:'bot')};
+  const foe=peers.length?peers[Math.random()*peers.length|0].u:'bot', pair=[T.u,foe];
+  const d={m:votes[Math.random()*votes.length|0],p:pair,w:pair[Math.random()*2|0]};
   if(net)net.emit('turf',d).catch(()=>{});
   begin(d);
 }
 function begin(d){
   if(chase||!MAPS[d.m])return;
+  if(d.p&&!d.p.includes(T.u))return; T.pair=d.p||[T.u];
   endBots(); T.on=false; pickMap(d.m); T.on=true; T.monster=String(d.w); T.t=-10; T.lost=0; T.grab=null;
   scene.background.set(0x14060a);
   rig.position.set(0,0,isM()?0:9);
-  if(!others2().length)(isM()?[[-4,10],[3,13],[0,17]]:[[0,0]]).forEach(([x,z])=>{
+  if(!others2().length)(isM()?[[0,10]]:[[0,0]]).forEach(([x,z])=>{
     const g=new THREE.Group();scene.add(g);g.position.set(x,0,z);
-    const part=(geo,c,px,y)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.set(px,y,0);g.add(m);return m};
-    const mon=!isM(), skin=mon?0x120508:0x3d8b37;
-    part(new THREE.SphereGeometry(mon?.45:.3,16,12),skin,0,.6);part(new THREE.SphereGeometry(mon?.25:.18,16,12),skin,0,mon?1.25:1.05);
-    const limbs=[[-.4,.65],[.4,.65],[-.18,.2],[.18,.2]].map(([px,y])=>part(new THREE.BoxGeometry(.12,.4,.12),skin,px,y));
-    if(mon)[-.09,.09].forEach(px=>part(new THREE.SphereGeometry(.05,8,6),0xff0000,px,1.3).position.z=.23);
+    const part=(geo,c,px,y,z=0)=>{const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color:c,roughness:.35,metalness:.6}));m.position.set(px,y,z);g.add(m);return m};
+    const mon=!isM(), skin=mon?0x120508:0x7f9a8c;
+    part(new THREE.SphereGeometry(mon?.45:.24,16,12),mon?skin:0x44505a,0,.6);
+    const head=part(new THREE.SphereGeometry(mon?.25:.18,16,12),skin,0,mon?1.25:1.05);
+    const limbs=LIMB.map(([px,y])=>part(new THREE.CylinderGeometry(.065,.05,.4,10),skin,px,y));
+    if(mon)[-.09,.09].forEach(px=>part(new THREE.SphereGeometry(.05,8,6),0xff0000,px,1.3,.23));
+    else{
+      [-.07,.07].forEach(px=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.035,8,6),new THREE.MeshBasicMaterial({color:0x5ef2ff}));e.position.set(px,.02,.17);head.add(e)});
+      const shell=z=>part(new THREE.SphereGeometry(.27,16,10).scale(1,1.2,.45),0x2f5d3a,0,.6,z);
+      limbs.push(head,shell(.2),shell(-.2));
+    }
     T.bots.push({g,limbs,lost:0,mon});
   });
   tell(isM()?'YOU ARE THE TURF. Wait 10s':'RUN! The Turf wakes in 10s');
 }
-function endBots(){T.bots.forEach(b=>scene.remove(b.g));T.bots=[]}
+function endBots(){debris.forEach(d=>scene.remove(d.m));debris.length=0;noWire();T.bots.forEach(b=>scene.remove(b.g));T.bots=[]}
 function stopTurf(msg){T.on=false;T.grab=null;endBots();scene.background.set(map===2?0x87bdf0:map===6?0x15100d:0xeef0f2);tell(msg)}
 // cartoon gore: a limb flies off with red splats
 function gore(at){
@@ -636,18 +645,110 @@ function gore(at){
   flying.push({m,v:new V(Math.random()*4-2,4,Math.random()*4-2),age:0,k:4});
   for(let i=0;i<6;i++)smear(new V(at.x+Math.random()-.5,.012+i*.001,at.z+Math.random()-.5),UP.clone(),4);
 }
+// robot parts: oil, snapping wires and loose pieces
+const debris=[], wires=[0,1,2].map(i=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(.008,.008,1,5),std({color:[0xd62828,0xffd23f,0x222222][i]}));m.visible=false;scene.add(m);return m});
+const handOil=[0,0], lastMark=[new V(),new V()];
+function wire(a,b){wires.forEach((w,i)=>{const o=new V((i-1)*.035,0,0),d=b.clone().sub(a),len=d.length();w.visible=len>.02;w.position.copy(a).add(b).multiplyScalar(.5).add(o);w.scale.y=len;w.quaternion.setFromUnitVectors(UP,d.normalize())})}
+const noWire=()=>wires.forEach(w=>w.visible=false);
+function gore(at){
+  for(let i=0;i<14;i++){
+    const m=new THREE.Mesh(new THREE.SphereGeometry(.012+Math.random()*.022,6,5),PAINT[5]);m.position.copy(at);scene.add(m);
+    flying.push({m,v:new V(Math.random()*6-3,Math.random()*4,Math.random()*6-3),age:0,k:5});
+  }
+  for(let i=0;i<8;i++){const m=new THREE.Mesh(new THREE.BoxGeometry(.025,.025,.025),new THREE.MeshBasicMaterial({color:i%2?0xffc23d:0xfff6c0}));m.position.copy(at);scene.add(m);debris.push({m,v:new V(Math.random()*5-2.5,Math.random()*3+1,Math.random()*5-2.5),life:.4+Math.random()*.4})}
+  hands.forEach((h,i)=>{if(h.mesh.position.distanceTo(at)<.8)handOil[i]=40});
+}
+function tearOff(bot,i){
+  const p=bot.limbs[i]; if(!p||!p.visible)return false;
+  const at=p.getWorldPosition(new V()), m=p.clone(); p.visible=false; m.position.copy(at); scene.add(m);
+  debris.push({m,v:new V(Math.random()*2-1,2,Math.random()*2-1),life:30});
+  bot.lost=i===4?4:bot.lost+1; gore(at); return true;
+}
+function oily(dt){
+  for(let i=debris.length-1;i>=0;i--){
+    const d=debris[i]; d.v.y-=9.8*dt; const next=d.m.position.clone().addScaledVector(d.v,dt), got=collide(next,.06);
+    if(got.distanceTo(next)>.001){d.v.multiplyScalar(.4);d.v.y=Math.abs(d.v.y)}
+    d.m.position.copy(got); if(d.v.length()>.4)d.m.rotation.x+=dt*8;
+    if((d.life-=dt)<0){scene.remove(d.m);debris.splice(i,1)}
+  }
+  hands.forEach((h,i)=>{
+    h.mesh.material=handOil[i]>0?PAINT[5]:skinMat;
+    const p=h.mesh.position, t=touch(p,.1); if(!t||p.distanceTo(lastMark[i])<.07)return;
+    // dipping a clean hand in a puddle oils it again
+    if(handOil[i]<=0){if(splats.some(([m])=>m.material===PAINT[5]&&m.position.distanceTo(p)<.18)){handOil[i]=25;lastMark[i].copy(p)}return}
+    lastMark[i].copy(p); handOil[i]--; smear(t.at,t.n,6);
+  });
+}
+// phone: aim at a surface and tap Shoot to smear
+function wipe(){
+  if(renderer.xr.isPresenting||handOil[0]<=0)return false;
+  const p=camera.getWorldPosition(new V()), d=look();
+  for(let i=0;i<40;i++){p.addScaledVector(d,.05);const t=touch(p,.06);if(t){for(let j=-2;j<=2;j++)smear(t.at.clone().add(new V(j*.04*d.z,0,-j*.04*d.x)),t.n,6);handOil[0]--;return true}}
+  return false;
+}
+// grab the survivor, lift them, then pull a limb off with your other hand
+const LIMB=[[-.4,.65],[.4,.65],[-.18,.2],[.18,.2]];
+const bodyAt=o=>o.bot?o.bot.g.position.clone().setY(o.bot.g.position.y+.65):o.o.real.head.position.clone().setY(o.o.real.head.position.y-.4);
+function catchAt(p,reach){
+  const all=[...T.bots.filter(b=>!b.mon&&b.lost<4).map(b=>({bot:b})),...foes().filter(o=>o.lost<4).map(o=>({o,u:o.u}))];
+  return all.find(c=>bodyAt(c).distanceTo(p)<(P.reach?9:reach));
+}
+function ripOne(i){
+  const g=T.grab; if(!g||performance.now()-(g.last||0)<500)return; g.last=performance.now(); noWire();
+  if(g.bot){
+    if(i===undefined){ // phone: the part you are aiming at
+      const eye=camera.getWorldPosition(new V()), d=look(); let best=-1;
+      g.bot.limbs.forEach((p,j)=>{if(!p.visible)return;const dot=p.getWorldPosition(new V()).sub(eye).normalize().dot(d);if(dot>best){best=dot;i=j}});
+    }
+    if(tearOff(g.bot,i)&&g.bot.lost>3)release();
+  }else{gore(bodyAt(g));if(net)net.emit('turf',{rip:g.u}).catch(()=>{})}
+  tell('SNAP!');
+}
+function release(){noWire();const g=T.grab;if(g&&g.bot){g.bot.g.position.y=0;g.bot.g.rotation.x=g.bot.lost>3?-Math.PI/2:0;if(g.bot.lost>3)g.bot.g.position.y=.3}T.grab=null}
+[0,1].forEach(i=>{
+  const c=renderer.xr.getController(i);
+  c.addEventListener('squeezestart',()=>{
+    if(!isM()||T.t<0)return; const p=c.getWorldPosition(new V());
+    if(!T.grab){const got=catchAt(p,.7);if(got){T.grab={...got,hand:i};tell('Got them! Grab a limb with your other hand and pull')}}
+    else if(T.grab.hand!==i){
+      // pick the exact part under this hand
+      let part, best=.35; if(T.grab.bot)T.grab.bot.limbs.forEach((m,j)=>{const d=m.getWorldPosition(new V()).distanceTo(p);if(m.visible&&d<best){best=d;part=j}});
+      if(part!==undefined||(!T.grab.bot&&bodyAt(T.grab).distanceTo(p)<.7)){T.grab.pull=p.clone();T.grab.part=part}
+    }
+  });
+  c.addEventListener('squeezeend',()=>{if(!T.grab)return;if(T.grab.hand===i)release();else{T.grab.pull=null;noWire()}});
+});
 function turfRip(){
-  if(!isM()||!T.grab||T.t<0)return false;
-  const g=T.grab;
-  if(g.bot){const b=g.bot;b.limbs[b.lost].visible=false;b.lost++;gore(b.g.position.clone().setY(.7));if(b.lost>3){b.g.rotation.x=-Math.PI/2;b.g.position.y=.3;T.grab=null}}
-  else{if(performance.now()-(g.last||0)<600)return true;g.last=performance.now();if(net)net.emit('turf',{rip:g.u}).catch(()=>{})}
-  tell('RIP!');return true;
+  if(renderer.xr.isPresenting)return false;
+  if(!isM()||T.t<0)return wipe();
+  if(T.grab){ripOne();return true}
+  if(wipe())return true;
+  const got=catchAt(camera.getWorldPosition(new V()).addScaledVector(look(),.9),1.5);
+  if(got){T.grab={...got,hand:'flat'};tell('Picked up! Tap Shoot to pull a limb off')}
+  return !!got;
+}
+let carryWait=0;
+function carry(dt){
+  const g=T.grab; if(!g)return;
+  if((g.bot?g.bot.lost:g.o.lost)>3){release();return}
+  let at;
+  if(g.hand==='flat')at=camera.localToWorld(new V(0,-.25,-1));
+  else{
+    const c=renderer.xr.getController(g.hand);at=c.getWorldPosition(new V());
+    const other=renderer.xr.getController(1-g.hand).getWorldPosition(new V());
+    if(g.pull){wire(g.pull,other);if(other.distanceTo(g.pull)>.35){ripOne(g.part);g.pull=null}}
+  }
+  if(g.bot)g.bot.g.position.set(at.x,at.y-.65,at.z);
+  else if((carryWait-=dt)<0&&net){carryWait=.1;net.emit('turf',{carry:g.u,at:at.toArray()}).catch(()=>{})}
 }
 function hurt(){
   if(P.god||!T.on||isM()||T.lost>3||T.t<0)return;
   T.lost++;gore(rHead.position.clone().setY(.7));tell(T.lost>3?'YOU GOT TORN APART':'Lost a limb! '+(4-T.lost)+' left');
 }
-const turfMsg=d=>{if(!d)return;if(d.rip){if(d.rip===T.u)hurt()}else begin(d)};
+const turfMsg=d=>{if(!d)return;
+  if(d.rip){if(d.rip===T.u)hurt()}
+  else if(d.carry){if(d.carry===T.u&&T.on&&!isM()){rig.position.add(new V().fromArray(d.at).sub(camera.getWorldPosition(new V())));vel.set(0,0,0)}}
+  else begin(d)};
 let ripWait=0;
 function turf(dt){
   turfSign.visible=map===0;
@@ -672,14 +773,8 @@ function turf(dt){
     p.set(got.x,0,got.z); b.g.rotation.y=Math.atan2(dir.x,dir.z);
     if(b.mon&&d<.8&&ripWait<=0){ripWait=1.5;hurt()}
   }
-  if(isM()){
-    if(T.grab){const p=T.grab.bot?T.grab.bot.g.position:T.grab.o.real.head.position;if(far(p,me)>(P.reach?10:1.6))T.grab=null}
-    else if(T.t>=0){
-      const b=T.bots.find(b=>b.lost<4&&far(b.g.position,me)<(P.reach?9:.9)), o=others2().find(o=>o.lost<4&&far(o.real.head.position,me)<(P.reach?9:.9));
-      if(b||o){T.grab=b?{bot:b}:{o,u:o.u};tell('GOT ONE! Tap or trigger to rip')}
-    }
-  }
-  const alive=isM()?(T.bots.length?T.bots.some(b=>b.lost<4):others2().some(o=>o.lost<4)):T.lost<4||others2().some(o=>o.u!==T.monster&&o.lost<4);
+  if(isM())carry(dt);
+  const alive=isM()?(T.bots.length?T.bots.some(b=>b.lost<4):foes().some(o=>o.lost<4)):T.lost<4;
   if(T.t>1&&!alive)stopTurf('THE TURF WINS');
   else if(T.t>=120)stopTurf('SURVIVORS WIN');
 }
@@ -762,9 +857,63 @@ for(let i=0;i<14;i++){
   [[-side*.45,.15,0],[-side*.3,.4,.2],[-side*.4,-.05,-.3]].forEach(p=>cvMesh(new THREE.OctahedronGeometry(.16),ORES[kind][1],...p,g));
   rocks.push({g,kind,hp:3,back:0});
 }
-const pickTool=()=>{const g=new THREE.Group();cvMesh(new THREE.BoxGeometry(.04,.04,.5),0x8a5a2b,0,0,-.2,g);cvMesh(new THREE.BoxGeometry(.06,.34,.06),0x9aa3ad,0,0,-.44,g);return g};
-const vrPick=pickTool(), flatPick=pickTool(); scene.add(vrPick); camera.add(flatPick);
-flatPick.position.set(.22,-.2,-.5); flatPick.rotation.x=.5;
+const items=[], heldBy={};
+function item(type,m,at){scene.add(m);m.position.copy(at);const it={type,m,v:new V(),held:null,worn:false};items.push(it);return it}
+function pickMesh(){const g=new THREE.Group();cvMesh(new THREE.BoxGeometry(.04,.04,.5),0x8a5a2b,0,0,-.2,g);cvMesh(new THREE.BoxGeometry(.06,.34,.06),0x9aa3ad,0,0,-.44,g);return g}
+function bagMesh(){const g=new THREE.Group();cvMesh(new THREE.BoxGeometry(.36,.4,.2),0x7a4a24,0,0,0,g);cvMesh(new THREE.BoxGeometry(.38,.08,.22),0x4e2f17,0,.22,0,g);return g}
+const getItem=t=>items.find(i=>i.type===t);
+function gear(){
+  if(save.pick&&!getItem('pick'))item('pick',pickMesh(),new V(-1.6,.3,2.6));
+  if(save.bag&&!getItem('bag'))item('bag',bagMesh(),new V(-2.4,.3,2.6)).worn=true;
+}
+function bagOre(o){
+  const bag=getItem('bag'); if(!bag)return;
+  if(mn().load>=cap()){tell('Bag full! Go to the grinder');return}
+  save.load++; save.loadValue+=o.val; scene.remove(o.m); items.splice(items.indexOf(o),1); store(); drawCave(); tell('Ore in the bag');
+}
+function take(it,hand){it.held=hand;it.worn=false;it.v.set(0,0,0);heldBy[hand]=it}
+function drop(hand){
+  const it=heldBy[hand]; if(!it)return; delete heldBy[hand]; it.held=null; it.v.clampLength(0,7);
+  const bag=getItem('bag'), head=camera.getWorldPosition(new V());
+  if(it.type==='ore'&&bag&&bag.m.position.distanceTo(it.m.position)<.5)bagOre(it);
+  else if(it.type==='bag'&&it.m.position.distanceTo(head)<.45){it.worn=true;tell('Bag on')}
+}
+const ctl=i=>renderer.xr.getController(i);
+[0,1].forEach(i=>{
+  ctl(i).addEventListener('squeezestart',()=>{
+    if(map!==6||heldBy[i])return;
+    const p=ctl(i).getWorldPosition(new V()), head=camera.getWorldPosition(new V()), bag=getItem('bag');
+    if(bag&&bag.worn&&p.distanceTo(head)<.45&&p.clone().sub(head).dot(look())<.08){take(bag,i);tell('Bag off');return}
+    const it=items.filter(o=>o.held===null&&!o.worn&&o.m.position.distanceTo(p)<.45).sort((a,b)=>a.m.position.distanceTo(p)-b.m.position.distanceTo(p))[0];
+    if(it)take(it,i);
+  });
+  ctl(i).addEventListener('squeezeend',()=>drop(i));
+});
+function caveGrab(){
+  if(map!==6)return false;
+  const me=camera.getWorldPosition(new V()), dir=look(), bag=getItem('bag'), have=heldBy.flat;
+  if(have){
+    delete heldBy.flat; have.held=null; have.v.copy(dir).multiplyScalar(2);
+    if(have.type==='ore'&&bag&&(bag.worn||bag.m.position.distanceTo(me)<2.6))bagOre(have);
+    return true;
+  }
+  const near=items.filter(o=>!o.worn&&o.m.position.distanceTo(me)<2.4&&o.m.position.clone().sub(me).normalize().dot(dir)>.6).sort((a,b)=>a.m.position.distanceTo(me)-b.m.position.distanceTo(me))[0];
+  if(near){if(near.type==='bag'){near.worn=true;tell('Bag on')}else take(near,'flat')}
+  else if(bag&&bag.worn){bag.worn=false;bag.m.position.copy(me).addScaledVector(dir,.8);bag.v.set(0,0,0);tell('Bag off')}
+  return true;
+}
+function physics(dt){
+  const head=camera.getWorldPosition(new V()), dir=look(); dir.y=0; dir.normalize();
+  for(const it of items){
+    const p=it.m.position;
+    if(it.worn){p.copy(head).addScaledVector(dir,-.28);p.y-=.4;it.m.rotation.set(0,Math.atan2(dir.x,dir.z),0);continue}
+    if(it.held==='flat'){p.copy(camera.localToWorld(new V(.2,-.18,-.6)));camera.getWorldQuaternion(it.m.quaternion);continue}
+    if(it.held!==null){const c=ctl(it.held),was=p.clone();c.updateMatrixWorld(true);c.getWorldPosition(p);c.getWorldQuaternion(it.m.quaternion);it.v.lerp(p.clone().sub(was).divideScalar(dt),.5);continue}
+    it.v.y-=9.8*dt; const next=p.clone().addScaledVector(it.v,dt), r=it.type==='bag'?.2:.09, got=collide(next,r);
+    if(got.distanceTo(next)>.0001){if(got.y>next.y){it.v.y=Math.abs(it.v.y)>1.5?-it.v.y*.3:0;it.v.x*=.8;it.v.z*=.8}else it.v.multiplyScalar(-.3)}
+    p.copy(got); if(it.type==='pick'&&it.v.length()<.3)it.m.rotation.set(0,it.m.rotation.y,Math.PI/2);
+  }
+}
 const mn=()=>{save.mine=save.mine||0;save.mlevel=save.mlevel||1;save.load=save.load||0;save.loadValue=save.loadValue||0;return save};
 const cap=()=>8+mn().mlevel*2, cost=()=>mn().mlevel*50;
 const cvShop=sign(1.8,1.2,-2.6,1.5,2.5,Math.PI,uv=>{
@@ -785,17 +934,15 @@ function drawCave(){
 }
 function strike(r){
   if(!save.pick){tell('Buy a pickaxe first');return}
-  if(!save.bag){tell('Buy a bag first');return}
-  if(mn().load>=cap()){tell('Bag full! Go to the grinder');return}
-  flatPick.rotation.x=-.4; setTimeout(()=>flatPick.rotation.x=.5,120);
   r.g.scale.multiplyScalar(.85);
   if(--r.hp>0)return;
   r.g.visible=false; r.back=8;
-  save.load++; save.loadValue+=Math.round(ORES[r.kind][2]*(1+(save.mlevel-1)*.2));
-  store(); drawCave(); tell('+1 '+ORES[r.kind][0]);
+  const m=new THREE.Mesh(new THREE.DodecahedronGeometry(.1),std({color:ORES[r.kind][1]}));
+  const o=item('ore',m,r.g.position.clone().add(new V(r.g.position.x<0?.7:-.7,0,0)));
+  o.val=Math.round(ORES[r.kind][2]*(1+(mn().mlevel-1)*.2)); o.v.set(r.g.position.x<0?1:-1,2,0); tell(ORES[r.kind][0]+' dropped. Grab it');
 }
 function caveHit(){
-  if(map!==6||renderer.xr.isPresenting)return false;
+  if(map!==6||renderer.xr.isPresenting||!heldBy.flat||heldBy.flat.type!=='pick')return false;
   const me=camera.getWorldPosition(new V()), dir=look();
   const r=rocks.find(r=>{if(!r.g.visible)return false;const to=r.g.position.clone().sub(me);return to.length()<2.8&&to.normalize().dot(dir)>.8});
   if(r)strike(r);
@@ -806,21 +953,19 @@ function caves(dt){
   const here=map===6;
   if(cvWas!==map){cvWas=map;if(here&&!T.on){scene.background.set(0x15100d);tell('Caves: shop and grinder are behind you')}}
   mineGrp.visible=cvShop.visible=cvMeter.visible=here;
-  const vr=renderer.xr.isPresenting;
-  vrPick.visible=here&&vr&&!!save.pick; flatPick.visible=here&&!vr&&!!save.pick;
-  if(!here)return;
+  items.forEach(i=>i.m.visible=here);
+  if(!here){for(const k in heldBy){heldBy[k].held=null;delete heldBy[k]}return}
   if((cvTick-=dt)<0){cvTick=1;drawCave()}
   for(const r of rocks)if(!r.g.visible&&(r.back-=dt)<0){r.g.visible=true;r.hp=3;r.g.scale.set(1,1,1)}
-  swingWait-=dt;
-  if(vr){
-    const c=renderer.xr.getController(1); c.updateMatrixWorld(true);
-    c.getWorldPosition(vrPick.position); c.getWorldQuaternion(vrPick.quaternion);
-    const tip=new V(0,0,-.44).applyMatrix4(c.matrixWorld), speed=c.position.distanceTo(cvLast)/dt; cvLast.copy(c.position);
-    if(save.pick&&speed>1&&swingWait<=0){const r=rocks.find(r=>r.g.visible&&r.g.position.distanceTo(tip)<.65);if(r){swingWait=.4;strike(r)}}
+  gear(); physics(dt); swingWait-=dt;
+  const p=getItem('pick');
+  if(renderer.xr.isPresenting&&p&&typeof p.held==='number'){
+    const tip=new V(0,0,-.44).applyQuaternion(p.m.quaternion).add(p.m.position), at=ctl(p.held).position, speed=at.distanceTo(cvLast)/dt; cvLast.copy(at);
+    if(speed>1&&swingWait<=0){const r=rocks.find(r=>r.g.visible&&r.g.position.distanceTo(tip)<.65);if(r){swingWait=.4;strike(r)}}
   }
   mn();
   const me=camera.getWorldPosition(new V());
-  if(save.load&&Math.hypot(me.x-3,me.z-2.2)<1.8){
+  const bg=getItem('bag'); if(save.load&&bg&&Math.hypot(bg.m.position.x-3,bg.m.position.z-2.2)<1.8){
     save.mine+=save.loadValue; tell('Ground '+save.load+' ore: +'+save.loadValue+' mine coins');
     save.load=0; save.loadValue=0; cvGrind=1.5; store(); drawCave();
   }
@@ -906,9 +1051,9 @@ function warHit(p){
 const poopMat=std({color:0x6b3f1d,roughness:.6}), splatGeo=new THREE.CircleGeometry(1,20), splats=[];
 function poop(){const g=new THREE.Group();[[.075,0],[.055,.045],[.032,.085]].forEach(([r,y])=>blob(g,poopMat,r,r*.55,r,0,y,0));scene.add(g);return g}
 const stash=poop(), held=[null,null], flying=[];
-const PAINT=[poopMat,std({color:0xff2d95}),std({color:0x00b7ff}),std({color:0x0b0b0b}),std({color:0xb3121b})];
+const PAINT=[poopMat,std({color:0xff2d95}),std({color:0x00b7ff}),std({color:0x0b0b0b}),std({color:0xb3121b}),new THREE.MeshStandardMaterial({color:0x0c0906,roughness:.08,metalness:.4}),new THREE.MeshStandardMaterial({color:0x0c0906,roughness:.08,metalness:.4})];
 function splat(pos,n,k=0){
-  const m=new THREE.Mesh(splatGeo,PAINT[k]||poopMat), r=k===3?.025:k===4?.16:.07+Math.random()*.06;
+  const m=new THREE.Mesh(splatGeo,PAINT[k]||poopMat), r=k===3?.025:k===4?.16:k===5?.04+Math.pow(Math.random(),2)*.16:k===6?.045:.07+Math.random()*.06;
   m.scale.set(r,r*(.7+Math.random()*.5),1);
   m.position.copy(pos).addScaledVector(n,.006+Math.random()*.004);
   m.quaternion.setFromUnitVectors(new V(0,0,1),n); m.rotateZ(Math.random()*6.3);
@@ -1096,6 +1241,7 @@ hold('bJump',()=>jumping=true,()=>jumping=false);
 hold('bWheel',()=>keys.KeyB=true,()=>keys.KeyB=false);
 hold('bCar',()=>toggleCar());
 hold('bGrab',()=>{
+  if(caveGrab())return;
   if(!poopMap()&&map!==2&&!gunIn[1])return flash2('Nothing to grab here');
   if(held[1]){held[1].v.copy(look().multiplyScalar(8));return release(1)}
   if(gunIn[1])return dropGun(1);
@@ -1163,6 +1309,7 @@ renderer.setAnimationLoop(()=>{
   secret();
   turf(dt);
   staff(dt);
+  oily(dt);
   caves(dt);
   renderer.render(scene,camera);
 });
