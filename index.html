@@ -25,6 +25,7 @@ p{margin:8px auto 0;max-width:34em;font-size:14px}
 <div id="ui"><button id="vr" disabled>Checking for VR…</button><p id="msg">On a flat screen: drag to look, WASD to walk.</p></div>
 <div id="pad" hidden><div id="stick"><div id="nub"></div></div><div id="btns"><button id="bGrab">Grab</button><button id="bUse">Shoot</button><button id="bCar">Ride</button><button id="bWheel">Wheelie</button><span></span><button id="bJump">Jump</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
 const V=THREE.Vector3, MZ=-5;
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -392,7 +393,53 @@ function setMyTag(){
 
 // multiplayer: the first person with a code hosts and passes messages on
 let net=null, others={}, roomApi=null, joinN=0;
-const roomReady=window.claude&&claude.use?claude.use('room'):Promise.resolve(null);
+// online play without Claude: PeerJS. The first person with a code hosts and passes messages on.
+function peerRooms(){
+  return {join(name){
+    const hostId='mirrorroom-vr-'+encodeURIComponent(name).replace(/[^a-z0-9-]/gi,'');
+    return new Promise((done,fail)=>{
+      const seen={}, handlers={}, links=new Set(); let peer, mine=null, hosting=false, ready=false;
+      const send=(msg,skip)=>links.forEach(c=>{if(c!==skip&&c.open)c.send(msg)});
+      const receive=(msg,from)=>{
+        if(!msg||typeof msg.from!=='string')return;
+        if(hosting){msg.from=from.peer;send(msg,from)}
+        if(msg.t==='p')seen[msg.from]={s:msg.s,at:Date.now()};
+        else if(msg.t==='bye')delete seen[msg.from];
+        else if(msg.t==='e'&&handlers[msg.topic])handlers[msg.topic]({data:msg.data,sameTab:false});
+      };
+      const wire=c=>{
+        links.add(c);
+        c.on('data',m=>receive(m,c));
+        c.on('close',()=>{
+          links.delete(c);
+          if(hosting){delete seen[c.peer];send({t:'bye',from:c.peer})}
+          else{for(const id in seen)delete seen[id];say('Host left. Press Join room again')}
+        });
+      };
+      const room={
+        on:(topic,fn)=>{handlers[topic]=fn},
+        emit:async(topic,data)=>send({t:'e',from:mine,topic,data}),
+        presence:async p=>send({t:'p',from:mine,s:p.s}),
+        peers:()=>Object.keys(seen).filter(id=>id!==mine&&Date.now()-seen[id].at<8000).map(id=>({peer:id,presence:{s:seen[id].s},sameTab:false})),
+        leave:async()=>peer.destroy()
+      };
+      const finish=()=>{ready=true;clearTimeout(timer);done(room)};
+      const stop=e=>{if(ready)return;clearTimeout(timer);if(peer)peer.destroy();fail(e)};
+      const timer=setTimeout(()=>stop(new Error('timeout')),15000);
+      const asGuest=()=>{
+        peer=new Peer();
+        peer.on('error',stop);
+        peer.on('open',id=>{mine=id;const c=peer.connect(hostId,{reliable:true});c.on('open',()=>{wire(c);finish()})});
+      };
+      if(typeof Peer==='undefined')return stop(new Error('no PeerJS'));
+      peer=new Peer(hostId);
+      peer.on('open',id=>{mine=id;hosting=true;finish()});
+      peer.on('connection',wire);
+      peer.on('error',e=>{if(!ready&&e.type==='unavailable-id'){peer.destroy();asGuest()}else stop(e)});
+    });
+  }};
+}
+const roomReady=Promise.resolve(peerRooms());
 function say(t){status=t;draw()}
 function drop(id){const o=others[id];if(o){scene.remove(o.real.g);mirror.remove(o.ref.g);delete others[id]}}
 async function join(){
