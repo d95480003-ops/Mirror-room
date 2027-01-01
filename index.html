@@ -189,6 +189,7 @@ function collide(p,r){
   q.x=Math.max(-BX+r,Math.min(BX-r,q.x));
   q.y=Math.max(r,Math.min(10-r,q.y));
   q.z=Math.max(MZ+r,Math.min(BZ-r,q.z));
+  if(P.ghost)return q;
   for(const [w,h,d,x,y,z] of blocks){
     const dx=q.x-x,dy=q.y-y,dz=q.z-z;
     const ox=w/2+r-Math.abs(dx),oy=h/2+r-Math.abs(dy),oz=d/2+r-Math.abs(dz);
@@ -352,7 +353,7 @@ function press(){
   if(turfRip())return;
   pc.updateMatrixWorld(true);
   pal.updateMatrixWorld(true);
-  const s2=[shop,levelSign].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
+  const s2=[shop,levelSign,turfSign,keypad,ownerMenu].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
   const h2=ray.intersectObjects(s2)[0];
   if(h2){h2.object.userData.click(h2.uv);return}
   picker.updateMatrixWorld(true);
@@ -640,7 +641,7 @@ function turfRip(){
   tell('RIP!');return true;
 }
 function hurt(){
-  if(!T.on||isM()||T.lost>3||T.t<0)return;
+  if(P.god||!T.on||isM()||T.lost>3||T.t<0)return;
   T.lost++;gore(rHead.position.clone().setY(.7));tell(T.lost>3?'YOU GOT TORN APART':'Lost a limb! '+(4-T.lost)+' left');
 }
 const turfMsg=d=>{if(!d)return;if(d.rip){if(d.rip===T.u)hurt()}else begin(d)};
@@ -669,15 +670,78 @@ function turf(dt){
     if(b.mon&&d<.8&&ripWait<=0){ripWait=1.5;hurt()}
   }
   if(isM()){
-    if(T.grab){const p=T.grab.bot?T.grab.bot.g.position:T.grab.o.real.head.position;if(far(p,me)>1.6)T.grab=null}
+    if(T.grab){const p=T.grab.bot?T.grab.bot.g.position:T.grab.o.real.head.position;if(far(p,me)>(P.reach?10:1.6))T.grab=null}
     else if(T.t>=0){
-      const b=T.bots.find(b=>b.lost<4&&far(b.g.position,me)<.9), o=others2().find(o=>o.lost<4&&far(o.real.head.position,me)<.9);
+      const b=T.bots.find(b=>b.lost<4&&far(b.g.position,me)<(P.reach?9:.9)), o=others2().find(o=>o.lost<4&&far(o.real.head.position,me)<(P.reach?9:.9));
       if(b||o){T.grab=b?{bot:b}:{o,u:o.u};tell('GOT ONE! Tap or trigger to rip')}
     }
   }
   const alive=isM()?(T.bots.length?T.bots.some(b=>b.lost<4):others2().some(o=>o.lost<4)):T.lost<4||others2().some(o=>o.u!==T.monster&&o.lost<4);
   if(T.t>1&&!alive)stopTurf('THE TURF WINS');
   else if(T.t>=120)stopTurf('SURVIVORS WIN');
+}
+// STAFF ROOM: only the owner code opens it. The code itself is not stored here, only its hash.
+const OWNER_HASH='6dd3a658c85071706d685406f269d0eb839e6803e39127ca43cc00df8f650db1', P={owner:false,fly:false,speed:false,jump:false,ghost:false,god:false,reach:false};
+let typed='', misses=0, lockedUntil=0;
+const staffRoom=new THREE.Group(); scene.add(staffRoom);
+const wallMat=std({color:0x3a2d5c});
+const wall=(w,d,x,z)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,3,d),wallMat);m.position.set(x,1.5,z);staffRoom.add(m);return m};
+wall(5,.2,-11.5,8); wall(5,.2,-11.5,13); wall(.2,5,-14,10.5); wall(.2,1.6,-9,8.8); wall(.2,1.6,-9,12.2);
+const door=wall(.2,1.8,-9,10.5); door.material=std({color:0xb3121b});
+const staffTag=tag('STAFF ONLY'); staffTag.position.set(-8.8,3.25,10.5); staffTag.scale.set(1.6,.3,1); staffRoom.add(staffTag);
+const staffMirror=staffRoom.clone(); mirror.add(staffMirror);
+const keypad=sign(1,1.4,-8.85,1.35,8.9,Math.PI/2,uv=>{
+  if(P.owner)return;
+  if(Date.now()<lockedUntil){tell('Locked. Wait 30 seconds');return}
+  const col=Math.min(2,uv.x*3|0), row=(1-uv.y)*5|0; if(row<1)return;
+  const key=['123','456','789','C0C'][row-1][col];
+  typed=key==='C'?'':typed+key; drawKeys();
+  if(typed.length===4){const t=typed;typed='';unlock(t)}
+});
+function drawKeys(){
+  const c=keypad.material.map.image, g=c.getContext('2d'), w=c.width/3, h=c.height/5;
+  g.fillStyle='#17191c';g.fillRect(0,0,c.width,c.height);g.fillStyle='#fff';g.font='bold 60px sans-serif';g.textAlign='center';g.textBaseline='middle';
+  g.fillText(P.owner?'OPEN':'\u25cf'.repeat(typed.length)||'CODE',c.width/2,h/2);
+  ['123','456','789','C0C'].forEach((r,j)=>[...r].forEach((k,i)=>g.fillText(k,(i+.5)*w,(j+1.5)*h)));
+  keypad.material.map.needsUpdate=true;
+}
+async function unlock(code){
+  const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('turf-owner:'+code));
+  if([...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('')!==OWNER_HASH){if(++misses>=5){misses=0;lockedUntil=Date.now()+30000}try{localStorage.removeItem('mr-owner')}catch(e){}tell('Wrong code');return}
+  P.owner=true; try{localStorage.setItem('mr-owner',code)}catch(e){} drawKeys(); drawOwner(); tell('Welcome, owner');
+}
+const MODS=[['Fly (hold Jump / hands up)','fly'],['Super speed','speed'],['Super jump','jump'],['Ghost through walls','ghost'],['God mode in Turf','god'],['Mega reach as Turf','reach'],['POOP STORM'],['All cosmetics + coins'],['Make me the Turf']];
+const ownerMenu=sign(2.6,2.4,-13.85,1.4,10.5,Math.PI/2,uv=>{
+  if(!P.owner)return;
+  const m=MODS[Math.floor((1-uv.y)*(MODS.length+1))-1]; if(!m)return;
+  if(m[1])P[m[1]]=!P[m[1]];
+  else if(m[0]==='POOP STORM'){const me=camera.getWorldPosition(new V());for(let i=0;i<60;i++){const p=poop();p.position.set(me.x+Math.random()*12-6,4+Math.random()*4,me.z+Math.random()*12-6);flying.push({m:p,v:new V(),age:0,k:0})}}
+  else if(m[0]==='Make me the Turf'){if(!T.on){const d={m:T.vote,w:T.u};if(net)net.emit('turf',d).catch(()=>{});begin(d)}}
+  else{save.coins=999999;save.own=ITEMS.map((x,i)=>i).filter(i=>i!==6);store();drawShop();tell('Everything unlocked')}
+  drawOwner();
+});
+function drawOwner(){ownerMenu.userData.write(['OWNER MENU',...MODS.map(([n,k])=>k?n+': '+(P[k]?'ON':'off'):n)])}
+drawKeys(); drawOwner();
+try{const c=localStorage.getItem('mr-owner');if(c)unlock(c)}catch(e){}
+let lastPos=new V(), lastVy=0;
+function staff(dt){
+  const here=map===0; staffRoom.visible=staffMirror.visible=keypad.visible=here; ownerMenu.visible=here&&P.owner; door.visible=!P.owner;
+  const head=camera.getWorldPosition(new V());
+  if(here&&!P.owner&&head.x<-8.7&&head.x>-14.3&&head.z>7.7&&head.z<13.3){
+    const out=[[-8.7-head.x,0],[0,7.7-head.z],[0,13.3-head.z]].sort((a,b)=>Math.hypot(...a)-Math.hypot(...b))[0];
+    rig.position.x+=out[0]; rig.position.z+=out[1]; vel.set(0,0,0);
+  }
+  const moved=rig.position.clone().sub(lastPos);
+  if(P.speed&&Math.hypot(moved.x,moved.z)<.5){rig.position.x+=moved.x*2;rig.position.z+=moved.z*2}
+  if(P.jump&&vel.y>3&&lastVy<=3)vel.y*=2.2;
+  if(P.fly){
+    if(renderer.xr.isPresenting){
+      if(hands.every(h=>h.on&&h.grip.getWorldPosition(new V()).y>head.y))rig.position.addScaledVector(camera.getWorldDirection(new V()),7*dt);
+      else rig.position.y=Math.max(rig.position.y,lastPos.y);
+      vel.set(0,0,0);
+    }else if(jumping)vel.y=5; else{vel.y=0;rig.position.y=Math.max(rig.position.y,lastPos.y)}
+  }
+  lastPos.copy(rig.position); lastVy=vel.y;
 }
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
 
@@ -1014,6 +1078,7 @@ renderer.setAnimationLoop(()=>{
   sandbox(dt);
   secret();
   turf(dt);
+  staff(dt);
   renderer.render(scene,camera);
 });
 
