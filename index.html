@@ -90,7 +90,10 @@ const MAPS=[
   for(let i=0;i<n;i++){const x=Math.sin(i*1.9)*Math.min(2.5,.4+level*.3),h=.5+(i%3)*Math.min(.45,level*.09);a.push([size,h,size,x,3.6+i*step,i%2?0x2f6bff:0xff9f1c])}
   a.push([3,.6,2,0,4+n*step,0xffd700]);return a}},
  {name:'Sandbox',floor:0xf4f4f4,list:()=>MAPS[0].list()},
- {name:'Poop war',floor:0x7fae5a,list:()=>{const a=[];for(const z of [4,9,14])for(const x of [-6,0,6])a.push([2.2,1.1,.5,x+(z===9?3:0),z,0x8a5a2b]);return a}}];
+ {name:'Poop war',floor:0x7fae5a,list:()=>{const a=[];for(const z of [4,9,14])for(const x of [-6,0,6])a.push([2.2,1.1,.5,x+(z===9?3:0),z,0x8a5a2b]);return a}},
+ {name:'Caves',floor:0x4a3b2f,list:()=>{const a=[[14,.5,21,0,13.5,0x2e241d,4],[14,4,.6,0,24,0x3d3027]];
+   for(let z=4;z<=23;z+=2.4)[-7,7].forEach((x,i)=>a.push([1.4+(z*7+i*3)%3*.4,4,2.6,x,z,(z*5|0)%2?0x57463a:0x493b31]));
+   [-4.6,4.6].forEach(x=>a.push([4,4,.8,x,3,0x57463a]));return a}}];
 // front wall around the mirror opening
 box(13,10,.2,-8.5,5,MZ-.1,0xf8f8f8,scene);
 box(13,10,.2,8.5,5,MZ-.1,0xf8f8f8,scene);
@@ -341,7 +344,7 @@ function drawMenu(){
   const g=menu.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,448,768);
   g.fillStyle='#fff'; g.font='bold 48px sans-serif'; g.textAlign='center'; g.fillText('Map',224,80);
   g.font='bold 38px sans-serif';
-  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,106+i*108,400,98);g.fillStyle='#fff';g.fillText(m.name,224,168+i*108)});
+  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,106+i*94,400,86);g.fillStyle='#fff';g.fillText(m.name,224,162+i*94)});
   menuTex.needsUpdate=true;
 }
 function pickMap(i){
@@ -350,16 +353,16 @@ function pickMap(i){
 }
 const ray=new THREE.Raycaster();
 function press(){
-  if(turfRip())return;
+  if(turfRip()||caveHit())return;
   pc.updateMatrixWorld(true);
   pal.updateMatrixWorld(true);
-  const s2=[shop,levelSign,turfSign,keypad,ownerMenu].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
+  const s2=[shop,levelSign,turfSign,keypad,ownerMenu,cvShop,cvMeter].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
   const h2=ray.intersectObjects(s2)[0];
   if(h2){h2.object.userData.click(h2.uv);return}
   picker.updateMatrixWorld(true);
   const hit=ray.intersectObjects([pc,pal,picker])[0]; if(!hit)return;
   if(hit.object===picker){
-    const i=Math.floor(((1-hit.uv.y)*768-106)/108);
+    const i=Math.floor(((1-hit.uv.y)*768-106)/94);
     if(i>=0&&i<MAPS.length)pickMap(i);
     return;
   }
@@ -626,7 +629,7 @@ function begin(d){
   tell(isM()?'YOU ARE THE TURF. Wait 10s':'RUN! The Turf wakes in 10s');
 }
 function endBots(){T.bots.forEach(b=>scene.remove(b.g));T.bots=[]}
-function stopTurf(msg){T.on=false;T.grab=null;endBots();scene.background.set(map===2?0x87bdf0:0xeef0f2);tell(msg)}
+function stopTurf(msg){T.on=false;T.grab=null;endBots();scene.background.set(map===2?0x87bdf0:map===6?0x15100d:0xeef0f2);tell(msg)}
 // cartoon gore: a limb flies off with red splats
 function gore(at){
   const m=new THREE.Mesh(new THREE.BoxGeometry(.12,.35,.12),std({color:0x3d8b37}));m.position.copy(at);scene.add(m);
@@ -743,6 +746,87 @@ function staff(dt){
   }
   lastPos.copy(rig.position); lastVy=vel.y;
 }
+// CAVES: buy a pickaxe and bag, mine ore, grind it into mine coins, buy levels
+const mineGrp=new THREE.Group(); mineGrp.visible=false; scene.add(mineGrp);
+const cvMesh=(geo,c,x,y,z,to=mineGrp)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.set(x,y,z);to.add(m);return m};
+const cvLamp=new THREE.PointLight(0xffb866,.7,22); cvLamp.position.set(0,3.4,12); mineGrp.add(cvLamp);
+cvMesh(new THREE.BoxGeometry(1.2,1.1,1),0x777f8c,3,.55,2.2);
+const wheels=[-.28,.28].map(x=>{const w=cvMesh(new THREE.CylinderGeometry(.24,.24,.3,8).rotateZ(Math.PI/2),0x2b2f36,3+x,1.25,2.2);return w});
+const gTag=tag('GRINDER'); gTag.position.set(3,1.9,2.2); gTag.scale.set(1.2,.24,1); mineGrp.add(gTag);
+const ORES=[['coal',0x222222,5],['iron',0xc98a5e,10],['gold',0xffd23f,25],['diamond',0x5ef2ff,60]];
+const rocks=[];
+for(let i=0;i<14;i++){
+  const g=new THREE.Group(), side=i%2?1:-1, z=6+(i>>1)*2.5; g.position.set(side*5,.5,z); mineGrp.add(g);
+  cvMesh(new THREE.DodecahedronGeometry(.55),0x6f6258,0,0,0,g);
+  const kind=z>18?3:z>14?2:z>9?1:0;
+  [[-side*.45,.15,0],[-side*.3,.4,.2],[-side*.4,-.05,-.3]].forEach(p=>cvMesh(new THREE.OctahedronGeometry(.16),ORES[kind][1],...p,g));
+  rocks.push({g,kind,hp:3,back:0});
+}
+const pickTool=()=>{const g=new THREE.Group();cvMesh(new THREE.BoxGeometry(.04,.04,.5),0x8a5a2b,0,0,-.2,g);cvMesh(new THREE.BoxGeometry(.06,.34,.06),0x9aa3ad,0,0,-.44,g);return g};
+const vrPick=pickTool(), flatPick=pickTool(); scene.add(vrPick); camera.add(flatPick);
+flatPick.position.set(.22,-.2,-.5); flatPick.rotation.x=.5;
+const mn=()=>{save.mine=save.mine||0;save.mlevel=save.mlevel||1;save.load=save.load||0;save.loadValue=save.loadValue||0;return save};
+const cap=()=>8+mn().mlevel*2, cost=()=>mn().mlevel*50;
+const cvShop=sign(1.8,1.2,-2.6,1.5,2.5,Math.PI,uv=>{
+  const item=uv.y>.66?null:uv.y>.33?'pick':'bag'; if(!item||save[item])return;
+  if(save.coins<500){tell('You need 500 coins');return}
+  save.coins-=500; save[item]=true; store(); drawShop(); drawCave();
+});
+const cvMeter=sign(2.4,1.2,0,3,2.5,Math.PI,uv=>{
+  if(uv.y>.25)return;
+  if(mn().mine<cost()){tell('Mine more coins first');return}
+  save.mine-=cost(); save.mlevel++; store(); drawCave(); tell('LEVEL '+save.mlevel);
+});
+function drawCave(){
+  mn();
+  cvShop.userData.write(['CAVE SHOP  Coins: '+save.coins,'','Pickaxe: '+(save.pick?'owned':'500'),'','Bag: '+(save.bag?'owned':'500')]);
+  const n=Math.min(10,Math.floor(save.mine/cost()*10));
+  cvMeter.userData.write(['LEVEL '+save.mlevel+'   Bag '+save.load+'/'+cap(),'█'.repeat(n)+'░'.repeat(10-n),'Mine coins: '+save.mine+' / '+cost(),'TAP HERE TO BUY LEVEL']);
+}
+function strike(r){
+  if(!save.pick){tell('Buy a pickaxe first');return}
+  if(!save.bag){tell('Buy a bag first');return}
+  if(mn().load>=cap()){tell('Bag full! Go to the grinder');return}
+  flatPick.rotation.x=-.4; setTimeout(()=>flatPick.rotation.x=.5,120);
+  r.g.scale.multiplyScalar(.85);
+  if(--r.hp>0)return;
+  r.g.visible=false; r.back=8;
+  save.load++; save.loadValue+=Math.round(ORES[r.kind][2]*(1+(save.mlevel-1)*.2));
+  store(); drawCave(); tell('+1 '+ORES[r.kind][0]);
+}
+function caveHit(){
+  if(map!==6||renderer.xr.isPresenting)return false;
+  const me=camera.getWorldPosition(new V()), dir=look();
+  const r=rocks.find(r=>{if(!r.g.visible)return false;const to=r.g.position.clone().sub(me);return to.length()<2.8&&to.normalize().dot(dir)>.8});
+  if(r)strike(r);
+  return !!r;
+}
+let cvWas=-1, cvLast=new V(), swingWait=0, cvTick=0;
+function caves(dt){
+  const here=map===6;
+  if(cvWas!==map){cvWas=map;if(here&&!T.on){scene.background.set(0x15100d);tell('Caves: shop and grinder are behind you')}}
+  mineGrp.visible=cvShop.visible=cvMeter.visible=here;
+  const vr=renderer.xr.isPresenting;
+  vrPick.visible=here&&vr&&!!save.pick; flatPick.visible=here&&!vr&&!!save.pick;
+  if(!here)return;
+  if((cvTick-=dt)<0){cvTick=1;drawCave()}
+  for(const r of rocks)if(!r.g.visible&&(r.back-=dt)<0){r.g.visible=true;r.hp=3;r.g.scale.set(1,1,1)}
+  swingWait-=dt;
+  if(vr){
+    const c=renderer.xr.getController(1); c.updateMatrixWorld(true);
+    c.getWorldPosition(vrPick.position); c.getWorldQuaternion(vrPick.quaternion);
+    const tip=new V(0,0,-.44).applyMatrix4(c.matrixWorld), speed=c.position.distanceTo(cvLast)/dt; cvLast.copy(c.position);
+    if(save.pick&&speed>1&&swingWait<=0){const r=rocks.find(r=>r.g.visible&&r.g.position.distanceTo(tip)<.65);if(r){swingWait=.4;strike(r)}}
+  }
+  mn();
+  const me=camera.getWorldPosition(new V());
+  if(save.load&&Math.hypot(me.x-3,me.z-2.2)<1.8){
+    save.mine+=save.loadValue; tell('Ground '+save.load+' ore: +'+save.loadValue+' mine coins');
+    save.load=0; save.loadValue=0; cvGrind=1.5; store(); drawCave();
+  }
+  if(cvGrind>0){cvGrind-=dt;wheels.forEach(w=>w.rotation.x+=dt*14)}
+}
+let cvGrind=0;
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
 
 // cars
@@ -1021,7 +1105,7 @@ hold('bGrab',()=>{
   else if(poopMap())held[1]={m:poop(),last:hands[1].mesh.position.clone(),v:new V(),mark:null};
 });
 hold('bUse',()=>{
-  if(turfRip())return;
+  if(turfRip()||caveHit())return;
   if(!gunIn[1])return flash2('Grab a gun first');
   fire(camera.getWorldPosition(new V()),look(),.4);
 });
@@ -1079,6 +1163,7 @@ renderer.setAnimationLoop(()=>{
   secret();
   turf(dt);
   staff(dt);
+  caves(dt);
   renderer.render(scene,camera);
 });
 
