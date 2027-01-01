@@ -356,7 +356,7 @@ function press(){
   if(turfRip()||caveHit())return;
   pc.updateMatrixWorld(true);
   pal.updateMatrixWorld(true);
-  const s2=[shop,levelSign,turfSign,keypad,ownerMenu,cvShop,cvMeter].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
+  const s2=[shop,levelSign,turfSign,keypad,ownerMenu,equipBtn,handMenu,cvShop,cvMeter].filter(m=>m.visible); s2.forEach(m=>m.updateMatrixWorld(true));
   const h2=ray.intersectObjects(s2)[0];
   if(h2){h2.object.userData.click(h2.uv);return}
   picker.updateMatrixWorld(true);
@@ -379,6 +379,7 @@ function press(){
   const c=renderer.xr.getController(i); rig.add(c);
   c.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(),new V(0,0,-4)]),new THREE.LineBasicMaterial({color:0x2f6bff})));
   c.addEventListener('selectstart',()=>{
+    if(menuRay(c))return;
     if(turfRip())return;
     if(gunIn[i])return shoot(i);
     c.updateMatrixWorld(true);
@@ -972,6 +973,70 @@ function caves(dt){
   if(cvGrind>0){cvGrind-=dt;wheels.forEach(w=>w.rotation.x+=dt*14)}
 }
 let cvGrind=0;
+// SECOND MOD MENU: equip it in the staff room, press X, it sits in your left hand
+const D={equipped:false,open:false,spam:false,wait:0,wasX:false}, copies=[];
+const equipBtn=sign(1.4,.5,-11.5,1.4,8.15,0,()=>{if(!P.owner)return;D.equipped=!D.equipped;if(!D.equipped)D.open=D.spam=false;drawDup();tell(D.equipped?'Equipped. Press X':'Removed')});
+const handMenu=sign(.36,.3,0,1,0,0,uv=>{
+  const row=Math.floor((1-uv.y)*3);
+  if(row===1){D.spam=!D.spam;drawDup()}else if(row===2&&!dupHeld())tell('Hold an item first');
+});
+function drawDup(){
+  equipBtn.userData.write([D.equipped?'UNEQUIP HAND MENU':'EQUIP HAND MENU','then press X']);
+  handMenu.userData.write(['DUPE MENU','SPAM DUPE: '+(D.spam?'ON':'off'),'DUPE ONCE']);
+}
+drawDup();
+const heldThing=()=>{
+  for(const i of [1,0,'flat']){
+    const it=heldBy[i]; if(it)return {m:it.m,it};
+    if(held[i])return {m:held[i].m};
+    if(gunIn[i])return {m:gunIn[i].g};
+  }
+};
+function dupHeld(){
+  const h=heldThing(); if(!h)return false;
+  h.m.updateMatrixWorld(true);
+  const m=h.m.clone(); h.m.getWorldPosition(m.position); h.m.getWorldQuaternion(m.quaternion);
+  const v=look().multiplyScalar(1.5); v.x+=Math.random()-.5; v.y+=1.5; v.z+=Math.random()-.5;
+  if(h.it){const o=item(h.it.type,m,m.position.clone());o.val=h.it.val;o.v.copy(v);o.copy=true}
+  else{scene.add(m);copies.push({m,v})}
+  const extra=items.filter(i=>i.copy&&i.held===null);
+  if(extra.length>40){scene.remove(extra[0].m);items.splice(items.indexOf(extra[0]),1)}
+  if(copies.length>60)scene.remove(copies.shift().m);
+  return true;
+}
+const toggleMenu=()=>{if(D.equipped)D.open=!D.open};
+const xBtn=document.createElement('button'); xBtn.textContent='X'; xBtn.hidden=true;
+xBtn.style.cssText='position:fixed;top:calc(56px + env(safe-area-inset-top,0px));right:8px;z-index:5;font-size:18px;padding:10px 16px';
+xBtn.onclick=toggleMenu; document.body.appendChild(xBtn);
+addEventListener('keydown',e=>{if(e.key==='x')toggleMenu()});
+const ctrls=[0,1].map(i=>{const c=renderer.xr.getController(i);c.addEventListener('connected',e=>c.userData.hand=e.data&&e.data.handedness);return c});
+function menuRay(c){
+  if(!handMenu.visible)return false;
+  c.updateMatrixWorld(true); handMenu.updateMatrixWorld(true);
+  ray.ray.origin.setFromMatrixPosition(c.matrixWorld); ray.ray.direction.set(0,0,-1).transformDirection(c.matrixWorld);
+  const h=ray.intersectObject(handMenu)[0]; if(h)handMenu.userData.click(h.uv); return !!h;
+}
+function dupes(dt){
+  equipBtn.visible=map===0&&P.owner; xBtn.hidden=!D.equipped;
+  const vr=renderer.xr.isPresenting, ses=vr&&renderer.xr.getSession();
+  if(ses){
+    let x=false; for(const src of ses.inputSources)if(src.handedness==='left'&&src.gamepad)x=!!(src.gamepad.buttons[4]&&src.gamepad.buttons[4].pressed);
+    if(x&&!D.wasX)toggleMenu(); D.wasX=x;
+  }
+  handMenu.visible=D.open;
+  if(D.open){
+    const left=ctrls.find(c=>c.userData.hand==='left')||ctrls[0];
+    if(vr){left.getWorldPosition(handMenu.position);handMenu.position.y+=.2}
+    else handMenu.position.copy(camera.localToWorld(new V(-.25,0,-.75)));
+    handMenu.lookAt(camera.getWorldPosition(new V()));
+  }
+  if(D.spam&&D.open&&(D.wait-=dt)<0){D.wait=.2;dupHeld()}
+  for(const o of copies){
+    o.v.y-=9.8*dt; const next=o.m.position.clone().addScaledVector(o.v,dt), got=collide(next,.08);
+    if(got.distanceTo(next)>.001){o.v.multiplyScalar(.5);o.v.y=Math.abs(o.v.y)>.6?Math.abs(o.v.y):0}
+    o.m.position.copy(got);
+  }
+}
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
 
 // cars
@@ -1026,6 +1091,7 @@ function onMap(){
   shop.visible=map===2||map===0||map===5;
   if(map===2)shop.position.set(10.8,1.3,15);else shop.position.set(5.5,1.3,map===5?2:0);
   if(cityMirror)cityMirror.visible=map===2;
+  copies.forEach(o=>scene.remove(o.m)); copies.length=0;
   dummies.visible=warSign.visible=map===5; score=gotHit=0; drawWar(); levelSign.visible=map===3;
   levelSign.userData.write(['Level '+level,'Pull trigger for harder level']);
 }
@@ -1310,6 +1376,7 @@ renderer.setAnimationLoop(()=>{
   turf(dt);
   staff(dt);
   oily(dt);
+  dupes(dt);
   caves(dt);
   renderer.render(scene,camera);
 });
