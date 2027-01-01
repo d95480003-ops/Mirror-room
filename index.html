@@ -25,6 +25,7 @@ p{margin:8px auto 0;max-width:34em;font-size:14px}
 <div id="ui"><button id="vr" disabled>Checking for VR…</button><p id="msg">On a flat screen: drag to look, WASD to walk.</p></div>
 <div id="pad" hidden><div id="stick"><div id="nub"></div></div><div id="btns"><button id="bGrab">Grab</button><button id="bUse">Shoot</button><button id="bCar">Ride</button><button id="bWheel">Wheelie</button><span></span><button id="bJump">Jump</button></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
 <script>
 const V=THREE.Vector3, MZ=-5;
@@ -396,9 +397,24 @@ function setMyTag(){
 
 // multiplayer: the first person with a code hosts and passes messages on
 let net=null, others={}, roomApi=null, joinN=0;
+// voice chat
+let micStream=null, muted=false;
+async function getMic(){
+  if(micStream)return;
+  try{micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){micStream=new AudioContext().createMediaStreamDestination().stream; say('Mic blocked: you can only listen')}
+  micStream.getTracks().forEach(t=>t.enabled=!muted);
+}
+const voices=new Set();
+addEventListener('pointerdown',()=>voices.forEach(a=>a.play().catch(()=>{})));
+const muteBtn=document.createElement('button'); muteBtn.textContent='Mute mic';
+muteBtn.style.cssText='position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;z-index:5;font-size:14px;padding:8px 12px';
+muteBtn.onclick=()=>{muted=!muted;muteBtn.textContent=muted?'Unmute mic':'Mute mic';if(micStream)micStream.getTracks().forEach(t=>t.enabled=!muted)};
+document.body.appendChild(muteBtn);
 // online play without Claude: PeerJS. The first person with a code hosts and passes messages on.
 function peerRooms(){
-  return {join(name){
+  return {async join(name){
+    await getMic();
     const hostId='mirrorroom-vr-'+encodeURIComponent(name).replace(/[^a-z0-9-]/gi,'');
     return new Promise((done,fail)=>{
       const seen={}, handlers={}, links=new Set(); let peer, mine=null, hosting=false, ready=false;
@@ -426,7 +442,20 @@ function peerRooms(){
         peers:()=>Object.keys(seen).filter(id=>id!==mine&&Date.now()-seen[id].at<8000).map(id=>({peer:id,presence:{s:seen[id].s},sameTab:false})),
         leave:async()=>peer.destroy()
       };
-      const finish=()=>{ready=true;clearTimeout(timer);done(room)};
+      const calls={};
+      const talk=c=>{
+        calls[c.peer]=c; const a=new Audio(); a.autoplay=true;
+        c.on('stream',st=>{a.srcObject=st;voices.add(a);a.play().catch(()=>{})});
+        const end=()=>{voices.delete(a);a.srcObject=null;delete calls[c.peer]};
+        c.on('close',end); c.on('error',end);
+      };
+      const finish=()=>{ready=true;clearTimeout(timer);
+        peer.on('call',c=>{c.answer(micStream);talk(c)});
+        const loop=setInterval(()=>{
+          if(peer.destroyed)return clearInterval(loop);
+          Object.keys(seen).forEach(id=>{if(id!==mine&&mine<id&&!calls[id]){const c=peer.call(id,micStream);if(c)talk(c)}});
+        },2000);
+        done(room)};
       const stop=e=>{if(ready)return;clearTimeout(timer);if(peer)peer.destroy();fail(e)};
       const timer=setTimeout(()=>stop(new Error('timeout')),15000);
       const asGuest=()=>{
@@ -502,7 +531,8 @@ draw(); drawBoard(); drawMenu();
 let save={coins:0,own:[0],wear:0};
 try{Object.assign(save,JSON.parse(localStorage.getItem('turtleSave')))}catch(e){}
 const store=()=>{try{localStorage.setItem('turtleSave',JSON.stringify(save))}catch(e){}};
-const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60],['Dinosaur',0]];
+const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60],['Dinosaur',0],['Turf',0],['Party hat',20],['Halo',40],['Headphones',25],['Wizard hat',50],['Devil horns',35]];
+const shopList=()=>[0,1,2,3,4,7,8,9,10,11,...(save.own.includes(5)?[5]:[])];
 function dress(head,k){
   if(head.userData.k===k&&head.getObjectByName('hat'))return;
   const old=head.getObjectByName('hat'); if(old)head.remove(old);
@@ -511,6 +541,11 @@ function dress(head,k){
   const cyl=(a,b,h)=>new THREE.CylinderGeometry(a,b,h,24);
   if(k===1){part(cyl(.1,.13,.07),0xe5383b,0,.15,0);part(new THREE.BoxGeometry(.14,.02,.12),0xe5383b,0,.125,-.15)}
   if(k===2)[-.065,.065].forEach(x=>part(new THREE.BoxGeometry(.11,.05,.02),0x050505,x,.035,-.215));
+  if(k===7){part(new THREE.ConeGeometry(.11,.28,20),0xff2d95,0,.27,0);part(new THREE.SphereGeometry(.04,10,8),0xffd23f,0,.42,0)}
+  if(k===8)part(new THREE.TorusGeometry(.13,.018,8,28).rotateX(Math.PI/2),0xffd700,0,.31,0);
+  if(k===9){[-.23,.23].forEach(x=>part(new THREE.SphereGeometry(.07,12,10),0x2f6bff,x,0,0));part(new THREE.TorusGeometry(.23,.018,8,24,Math.PI),0x111111,0,0,0)}
+  if(k===10){part(cyl(.22,.22,.02),0x3b1d8a,0,.14,0);part(new THREE.ConeGeometry(.14,.34,20),0x3b1d8a,0,.32,0)}
+  if(k===11)[-.11,.11].forEach(x=>part(new THREE.ConeGeometry(.045,.15,10),0xe5383b,x,.23,0));
   if(k===6){
     part(new THREE.SphereGeometry(.3,20,14),0x120508,0,.02,0);
     [-.1,.1].forEach(x=>{part(new THREE.SphereGeometry(.05,8,6),0xff0000,x,.06,-.28);part(new THREE.ConeGeometry(.07,.28,8),0x8a0f16,x*1.8,.34,0)});
@@ -531,15 +566,23 @@ function sign(w,h,x,y,z,ry,onClick){
   m.userData.write=lines=>{const g=c.getContext('2d');g.fillStyle='#17191c';g.fillRect(0,0,512,c.height);g.fillStyle='#fff';g.font='bold 34px sans-serif';g.textAlign='center';lines.forEach((l,i)=>g.fillText(l,256,(i+.65)*c.height/lines.length));t.needsUpdate=true};
   m.userData.click=onClick; return m;
 }
-const shop=sign(2.4,2,10.8,1.3,15,-Math.PI/2,uv=>{
-  const n=save.own.includes(5)?6:5, i=Math.floor((1-uv.y)*(n+1))-1; if(i<0||i>=n)return;
+const shop=sign(2.4,2.4,10.8,1.3,15,-Math.PI/2,uv=>{
+  const list=shopList(), i=list[Math.floor((1-uv.y)*(list.length+1))-1]; if(i===undefined)return;
   if(!save.own.includes(i)){if(save.coins<ITEMS[i][1])return;save.coins-=ITEMS[i][1];save.own.push(i)}
   save.wear=i; store(); drawShop(); dress(rHead,i);
 });
-function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...ITEMS.slice(0,save.own.includes(5)?6:5).map(([n,c],i)=>n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins'))])}
+function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...shopList().map(i=>{const [n,c]=ITEMS[i];return n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins')})])}
 const levelSign=sign(1.6,.6,2.6,1.4,2,-Math.PI*.75,()=>{level++;pickMap(3)});
 dress(rHead,save.wear); drawShop();
 shop.visible=true; shop.position.set(5.5,1.3,0);
+// second mirror beside the road in the city
+let cityMirror=null;
+if(THREE.Reflector){
+  cityMirror=new THREE.Reflector(new THREE.PlaneGeometry(4,3),{textureWidth:1024,textureHeight:768,color:0xbbbbbb});
+  cityMirror.position.set(4.4,1.55,13); cityMirror.rotation.y=-Math.PI/2; cityMirror.visible=false; scene.add(cityMirror);
+  const draw=cityMirror.onBeforeRender;
+  cityMirror.onBeforeRender=function(...a){const me=rHead.clone(); scene.add(me); draw.apply(this,a); scene.remove(me)};
+}
 // secret: touch the tiny dinosaur in the city
 function secret(){
   if(map!==2||save.own.includes(5))return;
@@ -689,6 +732,7 @@ function onMap(){
   cars.forEach(c=>{c.g.visible=map===2||(!!c.bike&&map===4);c.g.position.set(c.home[0],0,c.home[1]);c.g.rotation.y=0});
   shop.visible=map===2||map===0||map===5;
   if(map===2)shop.position.set(10.8,1.3,15);else shop.position.set(5.5,1.3,map===5?2:0);
+  if(cityMirror)cityMirror.visible=map===2;
   dummies.visible=warSign.visible=map===5; score=gotHit=0; drawWar(); levelSign.visible=map===3;
   levelSign.userData.write(['Level '+level,'Pull trigger for harder level']);
 }
