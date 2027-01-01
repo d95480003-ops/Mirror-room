@@ -88,7 +88,8 @@ const MAPS=[
   const n=Math.min(5+level,Math.floor(18/step));
   for(let i=0;i<n;i++){const x=Math.sin(i*1.9)*Math.min(2.5,.4+level*.3),h=.5+(i%3)*Math.min(.45,level*.09);a.push([size,h,size,x,3.6+i*step,i%2?0x2f6bff:0xff9f1c])}
   a.push([3,.6,2,0,4+n*step,0xffd700]);return a}},
- {name:'Sandbox',floor:0xf4f4f4,list:()=>MAPS[0].list()}];
+ {name:'Sandbox',floor:0xf4f4f4,list:()=>MAPS[0].list()},
+ {name:'Poop war',floor:0x7fae5a,list:()=>{const a=[];for(const z of [4,9,14])for(const x of [-6,0,6])a.push([2.2,1.1,.5,x+(z===9?3:0),z,0x8a5a2b]);return a}}];
 // front wall around the mirror opening
 box(13,10,.2,-8.5,5,MZ-.1,0xf8f8f8,scene);
 box(13,10,.2,8.5,5,MZ-.1,0xf8f8f8,scene);
@@ -338,7 +339,7 @@ function drawMenu(){
   const g=menu.getContext('2d'); g.fillStyle='#17191c'; g.fillRect(0,0,448,768);
   g.fillStyle='#fff'; g.font='bold 48px sans-serif'; g.textAlign='center'; g.fillText('Map',224,80);
   g.font='bold 38px sans-serif';
-  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,110+i*128,400,114);g.fillStyle='#fff';g.fillText(m.name,224,180+i*128)});
+  MAPS.forEach((m,i)=>{g.fillStyle=i===map?'#2f6bff':'#343945';g.fillRect(24,106+i*108,400,98);g.fillStyle='#fff';g.fillText(m.name,224,168+i*108)});
   menuTex.needsUpdate=true;
 }
 function pickMap(i){
@@ -355,7 +356,7 @@ function press(){
   picker.updateMatrixWorld(true);
   const hit=ray.intersectObjects([pc,pal,picker])[0]; if(!hit)return;
   if(hit.object===picker){
-    const i=Math.floor(((1-hit.uv.y)*768-110)/128);
+    const i=Math.floor(((1-hit.uv.y)*768-106)/108);
     if(i>=0&&i<MAPS.length)pickMap(i);
     return;
   }
@@ -453,7 +454,8 @@ async function join(){
     const r=await roomApi.join('mr-'+fields.code.toLowerCase());
     if(n!==joinN)return;
     net=r; say('In room '+fields.code);
-    r.on('splat',m=>{const d=m.data;if(!m.sameTab&&d&&d.m===map&&Array.isArray(d.s))splat(new V().fromArray(d.s),new V().fromArray(d.s,3),d.s[6]|0)});
+    r.on('splat',m=>{const d=m.data;if(!m.sameTab&&d&&d.m===map&&Array.isArray(d.s)){splat(new V().fromArray(d.s),new V().fromArray(d.s,3),d.s[6]|0);
+      if(map===5&&d.s[1]===.013&&Math.hypot(d.s[0]-rHead.position.x,d.s[2]-rHead.position.z)<.6){gotHit++;drawWar()}}});
   }catch(e){say('Could not connect. Press Join again')}
 }
 function body(parent,name){
@@ -495,7 +497,7 @@ draw(); drawBoard(); drawMenu();
 let save={coins:0,own:[0],wear:0};
 try{Object.assign(save,JSON.parse(localStorage.getItem('turtleSave')))}catch(e){}
 const store=()=>{try{localStorage.setItem('turtleSave',JSON.stringify(save))}catch(e){}};
-const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60]];
+const ITEMS=[['Nothing',0],['Cap',10],['Shades',15],['Top hat',30],['Crown',60],['Dinosaur',0]];
 function dress(head,k){
   if(head.userData.k===k&&head.getObjectByName('hat'))return;
   const old=head.getObjectByName('hat'); if(old)head.remove(old);
@@ -504,6 +506,12 @@ function dress(head,k){
   const cyl=(a,b,h)=>new THREE.CylinderGeometry(a,b,h,24);
   if(k===1){part(cyl(.1,.13,.07),0xe5383b,0,.15,0);part(new THREE.BoxGeometry(.14,.02,.12),0xe5383b,0,.125,-.15)}
   if(k===2)[-.065,.065].forEach(x=>part(new THREE.BoxGeometry(.11,.05,.02),0x050505,x,.035,-.215));
+  if(k===5){
+    const G=0x3fae49;
+    part(new THREE.SphereGeometry(.24,20,14),G,0,.02,0);part(new THREE.BoxGeometry(.22,.12,.22),G,0,-.04,-.27);
+    [-.09,.09].forEach(x=>{part(new THREE.SphereGeometry(.045,10,8),0xffffff,x,.09,-.21);part(new THREE.SphereGeometry(.022,8,6),0x111111,x,.09,-.25)});
+    [[.28,-.05],[.25,.1],[.15,.22],[0,.28],[-.15,.28]].forEach(([y,z])=>part(new THREE.ConeGeometry(.05,.13,8),0xffd23f,0,y,z));
+  }
   if(k===3){part(cyl(.16,.16,.02),0x111111,0,.13,0);part(cyl(.1,.1,.2),0x111111,0,.24,0)}
   if(k===4){part(cyl(.11,.1,.06),0xffc21a,0,.15,0);for(let i=0;i<6;i++)part(cyl(0,.025,.07),0xffc21a,.095*Math.cos(i),.21,.095*Math.sin(i))}
 }
@@ -515,13 +523,22 @@ function sign(w,h,x,y,z,ry,onClick){
   m.userData.click=onClick; return m;
 }
 const shop=sign(2.4,2,10.8,1.3,15,-Math.PI/2,uv=>{
-  const i=Math.floor((1-uv.y)*6)-1; if(i<0||i>4)return;
+  const n=save.own.includes(5)?6:5, i=Math.floor((1-uv.y)*(n+1))-1; if(i<0||i>=n)return;
   if(!save.own.includes(i)){if(save.coins<ITEMS[i][1])return;save.coins-=ITEMS[i][1];save.own.push(i)}
   save.wear=i; store(); drawShop(); dress(rHead,i);
 });
-function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...ITEMS.map(([n,c],i)=>n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins'))])}
+function drawShop(){shop.userData.write(['SHOP   Coins: '+save.coins,...ITEMS.slice(0,save.own.includes(5)?6:5).map(([n,c],i)=>n+(save.wear===i?' (wearing)':save.own.includes(i)?' (owned)':'  '+c+' coins'))])}
 const levelSign=sign(1.6,.6,2.6,1.4,2,-Math.PI*.75,()=>{level++;pickMap(3)});
 dress(rHead,save.wear); drawShop();
+shop.visible=true; shop.position.set(5.5,1.3,0); dummies.visible=false;
+// secret: touch the tiny dinosaur in the city
+function secret(){
+  if(map!==2||save.own.includes(5))return;
+  const at=new V(-1.5,.18,2.5), head=camera.getWorldPosition(new V());
+  if(Math.hypot(head.x-at.x,head.z-at.z)<.5||hands.some(h=>h.mesh.position.distanceTo(at)<.35)){
+    save.own.push(5); save.wear=5; store(); drawShop(); dress(rHead,5);
+  }
+}
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
 
 // cars
@@ -573,11 +590,29 @@ function onMap(){
   clearPoop();
   driving=null; rig.rotation.y=0;
   cars.forEach(c=>{c.g.visible=map===2||(!!c.bike&&map===4);c.g.position.set(c.home[0],0,c.home[1]);c.g.rotation.y=0});
-  shop.visible=map===2; levelSign.visible=map===3;
+  shop.visible=map===2||map===0||map===5;
+  if(map===2)shop.position.set(10.8,1.3,15);else shop.position.set(5.5,1.3,map===5?2:0);
+  dummies.visible=warSign.visible=map===5; score=gotHit=0; drawWar(); levelSign.visible=map===3;
   levelSign.userData.write(['Level '+level,'Pull trigger for harder level']);
 }
 
-const poopMap=()=>map===1||map===4;
+const poopMap=()=>map===1||map===4||map===5;
+// poop war: hit other players, or the practice dummies
+let score=0, gotHit=0;
+const dummies=new THREE.Group(); scene.add(dummies);
+[[-3,7],[3,11],[0,17]].forEach(([x,z])=>{const d=new THREE.Group();d.position.set(x,0,z);dummies.add(d);
+  const part=(geo,c,y)=>{const m=new THREE.Mesh(geo,std({color:c}));m.position.y=y;d.add(m)};
+  part(new THREE.CylinderGeometry(.22,.28,.9,16),0xe5383b,.45);part(new THREE.SphereGeometry(.2,16,12),0xffd23f,1.1)});
+const warSign=sign(2.4,1,0,2.8,20,Math.PI,()=>{});
+const drawWar=()=>warSign.userData.write(['POOP WAR','Your hits: '+score,'Times hit: '+gotHit]);
+function warHit(p){
+  if(map!==5)return false;
+  const spots=dummies.children.map(d=>d.position);
+  for(const id in others){const o=others[id];if(o.real.g.visible)spots.push(o.real.head.position)}
+  const who=spots.find(q=>Math.hypot(p.x-q.x,p.z-q.z)<.4&&p.y<Math.max(q.y,1.1)+.3);
+  if(!who)return false;
+  score++; drawWar(); smear(new V(who.x,.013,who.z),UP.clone()); return true;
+}
 // sandbox and school: cartoon poop you pull off your shoulder and smear or throw
 const poopMat=std({color:0x6b3f1d,roughness:.6}), splatGeo=new THREE.CircleGeometry(1,20), splats=[];
 function poop(){const g=new THREE.Group();[[.075,0],[.055,.045],[.032,.085]].forEach(([r,y])=>blob(g,poopMat,r,r*.55,r,0,y,0));scene.add(g);return g}
@@ -674,6 +709,7 @@ function sandbox(dt){
     // small steps so fast bullets don't skip through walls
     const steps=f.bullet?Math.ceil(f.v.length()*dt/.05):1; let t=null;
     for(let j=0;j<steps&&!t;j++){f.m.position.addScaledVector(f.v,dt/steps);t=touch(f.m.position,f.bullet?.03:.07)}
+    if(!f.bullet&&!f.k&&warHit(f.m.position)){scene.remove(f.m);flying.splice(i,1);continue}
     if(t||f.age>4){if(t&&f.k)smear(t.at,t.n,f.k);else if(t)for(let k=0;k<4;k++)smear(t.at.clone().add(new V(Math.random()-.5,Math.random()-.5,Math.random()-.5).multiplyScalar(.18).projectOnPlane(t.n)),t.n);scene.remove(f.m);flying.splice(i,1)}
   }
 }
@@ -834,6 +870,7 @@ renderer.setAnimationLoop(()=>{
   });
   police(dt);
   sandbox(dt);
+  secret();
   renderer.render(scene,camera);
 });
 
