@@ -24,6 +24,7 @@ p{margin:8px auto 0;max-width:34em;font-size:14px}
 <body>
 <div id="ui"><button id="vr" disabled>Checking for VR…</button><p id="msg">On a flat screen: drag to look, WASD to walk.</p></div>
 <div id="pad" hidden><div id="stick"><div id="nub"></div></div><div id="btns"><button id="bGrab">Grab</button><button id="bUse">Shoot</button><button id="bCar">Ride</button><button id="bWheel">Wheelie</button><span></span><button id="bJump">Jump</button></div></div>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
 <script>
@@ -401,7 +402,64 @@ function setMyTag(){
 
 // multiplayer: the first person with a code hosts and passes messages on
 let net=null, others={}, roomApi=null, joinN=0;
-const roomReady=window.claude&&claude.use?claude.use('room'):Promise.resolve(null);
+// online play outside claude.ai (GitHub Pages and so on): the first player with a code hosts and passes messages on
+const peerRoom={join(name){
+  const hostId='mirrorroom-'+name.replace(/[^a-z0-9-]/g,c=>'_'+c.charCodeAt(0));
+  let peer=null, conns=[], seen={}, mine=null, left=false, hosting=false, timer=null;
+  const handlers={};
+  const send=(c,m)=>{if(c.open)try{c.send(m)}catch(e){}};
+  const got=(m,from)=>{
+    if(!m)return;
+    const id=hosting&&from?from.peer:m.id;
+    if(hosting)conns.forEach(c=>{if(c!==from)send(c,Object.assign({},m,{id}))});
+    if(m.type==='p')seen[id]={p:m.d,t:Date.now()};
+    else if(m.type==='bye')delete seen[id];
+    else if(m.type==='e'&&handlers[m.topic])handlers[m.topic]({data:m.d,sameTab:false});
+  };
+  const wire=c=>{
+    c.on('open',()=>conns.push(c));
+    c.on('data',m=>got(m,c));
+    c.on('close',()=>{
+      conns=conns.filter(x=>x!==c); if(left)return;
+      if(hosting){delete seen[c.peer];conns.forEach(x=>send(x,{type:'bye',id:c.peer}))}
+      else retry();
+    });
+  };
+  const out=m=>{if(peer){m.id=peer.id;conns.forEach(c=>send(c,m))}};
+  function retry(){
+    if(left||timer)return;
+    if(peer)peer.destroy(); peer=null; conns=[]; seen={};
+    timer=setTimeout(()=>{timer=null;connect().catch(retry)},500+Math.random()*2000);
+  }
+  function connect(){
+    return new Promise((ok,no)=>{
+      let done=false;
+      const finish=e=>{if(done)return;done=true;clearTimeout(slow);e?no(e):ok()};
+      const slow=setTimeout(()=>{finish(new Error('timeout'));if(peer)peer.destroy()},12000);
+      const host=new Peer(hostId); peer=host; hosting=true;
+      host.on('connection',wire);
+      host.on('open',()=>finish());
+      host.on('disconnected',()=>{if(!left&&!host.destroyed&&done)host.reconnect()});
+      host.on('error',e=>{
+        if(done)return;
+        if(e.type!=='unavailable-id')return finish(e);
+        host.destroy(); hosting=false;
+        const guest=new Peer(); peer=guest;
+        guest.on('error',err=>{if(done){if(err.type==='peer-unavailable')retry()}else finish(err)});
+        guest.on('open',()=>{const c=guest.connect(hostId);wire(c);c.on('open',()=>finish())});
+      });
+    });
+  }
+  const room={
+    on(topic,f){handlers[topic]=f},
+    emit(topic,d){out({type:'e',topic,d});return Promise.resolve()},
+    presence(p){mine=p;out({type:'p',d:mine});return Promise.resolve()},
+    peers(){return Object.entries(seen).filter(([,v])=>Date.now()-v.t<5000).map(([id,v])=>({peer:id,sameTab:false,presence:v.p}))},
+    leave(){left=true;clearTimeout(timer);out({type:'bye'});if(peer)peer.destroy();return Promise.resolve()}
+  };
+  return connect().then(()=>room,e=>{left=true;if(peer)peer.destroy();throw e});
+}};
+const roomReady=window.claude&&claude.use?claude.use('room'):Promise.resolve(window.Peer?peerRoom:null);
 function say(t){status=t;draw()}
 function drop(id){const o=others[id];if(o){scene.remove(o.real.g);mirror.remove(o.ref.g);delete others[id]}}
 async function join(){
@@ -706,7 +764,7 @@ function turf(dt){
   else if(T.t>=120)stopTurf('SURVIVORS WIN');
 }
 // STAFF ROOM: only the owner code opens it. The code itself is not stored here, only its hash.
-const OWNER_HASH='17c8cea6023371214a51fd6c297c7ef4e097de3a3a500b0b9f707a5c01548e25', P={owner:false,fly:false,speed:false,jump:false,ghost:false,god:false,reach:false};
+const OWNER_HASH='da0766bd2b9c41c7e7e2cf3970068fe100f8256590f4606f499946974c3e26ef', P={owner:false,fly:false,speed:false,jump:false,ghost:false,god:false,reach:false};
 let typed='', misses=0, lockedUntil=0;
 const staffRoom=new THREE.Group(); scene.add(staffRoom);
 const wallMat=std({color:0x3a2d5c});
