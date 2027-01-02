@@ -856,7 +856,7 @@ function bagOre(o){
   if(mn().load>=cap()){tell('Bag full! Go to the grinder');return}
   save.load++; save.loadValue+=o.val; scene.remove(o.m); items.splice(items.indexOf(o),1); store(); drawCave(); tell('Ore in the bag');
 }
-function take(it,hand){it.held=hand;it.worn=false;it.v.set(0,0,0);heldBy[hand]=it}
+function take(it,hand){it.sleep=false;it.held=hand;it.worn=false;it.v.set(0,0,0);heldBy[hand]=it}
 function drop(hand){
   const it=heldBy[hand]; if(!it)return; delete heldBy[hand]; it.held=null; it.v.clampLength(0,7);
   const bag=getItem('bag'), head=camera.getWorldPosition(new V());
@@ -891,11 +891,13 @@ function physics(dt){
   const head=camera.getWorldPosition(new V()), dir=look(); dir.y=0; dir.normalize();
   for(const it of items){
     const p=it.m.position;
+    if(it.sleep&&it.held===null&&!it.worn)continue;
     if(it.worn){p.copy(head).addScaledVector(dir,-.28);p.y-=.4;it.m.rotation.set(0,Math.atan2(dir.x,dir.z),0);continue}
     if(it.held==='flat'){p.copy(camera.localToWorld(new V(.2,-.18,-.6)));camera.getWorldQuaternion(it.m.quaternion);continue}
     if(it.held!==null){const c=ctl(it.held),was=p.clone();c.updateMatrixWorld(true);c.getWorldPosition(p);c.getWorldQuaternion(it.m.quaternion);it.v.lerp(p.clone().sub(was).divideScalar(dt),.5);continue}
     it.v.y-=9.8*dt; const next=p.clone().addScaledVector(it.v,dt), r=it.type==='bag'?.2:.09, got=collide(next,r);
     if(got.distanceTo(next)>.0001){if(got.y>next.y){it.v.y=Math.abs(it.v.y)>1.5?-it.v.y*.3:0;it.v.x*=.8;it.v.z*=.8}else it.v.multiplyScalar(-.3)}
+    if(it.copy&&got.y>=next.y&&it.v.length()<.25)it.sleep=true;
     p.copy(got); if(it.type==='pick'&&it.v.length()<.3)it.m.rotation.set(0,it.m.rotation.y,Math.PI/2);
   }
 }
@@ -958,7 +960,7 @@ function caves(dt){
 }
 let cvGrind=0;
 // SECOND MOD MENU: equip it in the staff room, press X, it sits in your left hand
-const AMOUNTS=[5,10,20,30], D={amount:1,left:0,last:null,equipped:false,open:false,spam:false,wait:0,wasX:false}, copies=[];
+const AMOUNTS=[5,10,20,30,500], D={amount:1,left:0,last:null,equipped:false,open:false,spam:false,wait:0,wasX:false}, copies=[];
 const equipBtn=sign(1.4,.5,-11.5,1.4,8.15,0,()=>{if(!P.owner)return;D.equipped=!D.equipped;if(!D.equipped)D.open=D.spam=false;drawDup();tell(D.equipped?'Equipped. Press X':'Removed')});
 const handMenu=sign(.36,.36,0,1,0,0,uv=>{
   const row=Math.floor((1-uv.y)*4);
@@ -1002,7 +1004,7 @@ function squash(obj){
 }
 function batch(geo){
   let b=batches.get(geo);
-  if(!b){b=new THREE.InstancedMesh(geo,dupeMat,30);b.count=0;b.frustumCulled=false;scene.add(b);batches.set(geo,b)}
+  if(!b){b=new THREE.InstancedMesh(geo,dupeMat,500);b.count=0;b.frustumCulled=false;scene.add(b);batches.set(geo,b)}
   return b;
 }
 // other players get a short description of the copy and build the same shape on their side
@@ -1023,7 +1025,7 @@ function remoteDupe(d){
   if(!d||d.m!==map||!Array.isArray(d.k)||!Array.isArray(d.s)||d.s.length!==6||!d.s.every(Number.isFinite))return;
   const geo=sharedGeo(d.k); if(!geo)return;
   batch(geo); copies.push({geo,p:new V().fromArray(d.s),v:new V().fromArray(d.s,3),age:0,turn:Math.random()*6});
-  if(copies.length>30)copies.shift();
+  if(copies.length>500)copies.shift();
 }
 function dupHeld(){
   // with empty hands it copies the last thing you held, so it works on every map
@@ -1034,23 +1036,29 @@ function dupHeld(){
   const kind=h.kind||(h.it?[h.it.type,h.it.color||0]:gun>=0?['g',gun]:['poop']);
   if(net)net.emit('dupe',{m:map,k:kind,s:[...p.toArray(),...v.toArray()]}).catch(()=>{});
   if(h.it&&map===6){
-    const o=item(h.it.type,new THREE.Mesh(geo,dupeMat),p);o.val=h.it.val;o.color=h.it.color;o.v.copy(v);o.copy=true;squashed.set(o.m,geo);
+    const o=item(h.it.type,new THREE.Mesh(geo,dupeMat),p);o.val=h.it.val;o.color=h.it.color;o.v.copy(v);o.copy=true;squashed.set(o.m,geo);scene.remove(o.m);
     const extra=items.filter(i=>i.copy&&i.held===null);
-    if(extra.length>12){scene.remove(extra[0].m);items.splice(items.indexOf(extra[0]),1)}
+    if(extra.length>500){scene.remove(extra[0].m);items.splice(items.indexOf(extra[0]),1)}
   }else{
     batch(geo); copies.push({geo,p,v,age:0,turn:Math.random()*6});
-    if(copies.length>30)copies.shift();
+    if(copies.length>500)copies.shift();
   }
 }
 function drawCopies(dt){
   batches.forEach(b=>b.count=0);
+  // duplicated cave items are drawn in batches too, so hundreds of them do not each cost a draw call
+  if(map===6)for(const it of items){
+    if(!it.copy)continue;
+    const b=batch(squashed.get(it.m)); if(b.count>=500)continue;
+    it.m.updateMatrix(); b.setMatrixAt(b.count++,it.m.matrix); b.instanceMatrix.needsUpdate=true;
+  }
   for(const o of copies){
     if((o.age+=dt)<2.5){
       o.v.y-=9.8*dt; const next=o.p.clone().addScaledVector(o.v,dt), got=collide(next,.08);
       if(got.distanceTo(next)>.001){o.v.multiplyScalar(.5);o.v.y=Math.abs(o.v.y)>.6?Math.abs(o.v.y):0}
       o.p.copy(got);
     }
-    const b=batch(o.geo); spot.position.copy(o.p); spot.rotation.set(0,o.turn,0); spot.updateMatrix();
+    const b=batch(o.geo); if(b.count>=500)continue; spot.position.copy(o.p); spot.rotation.set(0,o.turn,0); spot.updateMatrix();
     b.setMatrixAt(b.count++,spot.matrix); b.instanceMatrix.needsUpdate=true;
   }
 }
@@ -1081,7 +1089,7 @@ function dupes(dt){
     handMenu.lookAt(camera.getWorldPosition(new V()));
   }
   const now=heldThing(); if(now)D.last=now;
-  if(D.spam&&D.open&&(D.wait-=dt)<0){D.wait=.12;dupHeld();if(--D.left<=0){D.spam=false;drawDup()}}
+  if(D.spam&&D.open&&(D.wait-=dt)<0){D.wait=.12;for(let n=D.left>30?2:1;n&&D.left>0;n--,D.left--)dupHeld();if(D.left<=0){D.spam=false;drawDup()}}
   drawCopies(dt);
 }
 setInterval(()=>{if(!document.hidden){save.coins++;store();drawShop()}},6000);
